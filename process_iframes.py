@@ -7,6 +7,23 @@ from config import *
 from video_helper import extract_videos_from_iframes
 
 def get_paragraph_from_url(driver, url):
+    """
+        Opens a URL in a new browser tab using Selenium WebDriver and extracts all text from the page body.
+
+        The function:
+        - Opens the given URL in a new browser tab.
+        - Waits briefly for the page to load (uses `time.sleep`, but `WebDriverWait` is recommended for robustness).
+        - Extracts the visible text content from the <body> tag.
+        - Closes the new tab and switches back to the original tab.
+
+        Args:
+            driver (selenium.webdriver): The active Selenium WebDriver instance.
+            url (str): The URL of the page from which to extract the paragraph text.
+
+        Returns:
+            tuple: A tuple containing the WebDriver instance and the extracted text (str).
+                   If an error occurs, returns the WebDriver instance and an empty string.
+    """
     driver.execute_script("window.open(arguments[0], '_blank');", url)
     driver.switch_to.window(driver.window_handles[-1])
     time.sleep(2)  # Or use WebDriverWait for more robustness
@@ -106,6 +123,20 @@ def get_long_description_from_siblings_bs4(figure_element, driver):
     return None
 
 def get_longdesc_ele(driver, selectors):
+    """
+    Attempts to locate a <div> element containing one of the specified class name substrings using CSS selectors.
+
+    Iterates through a list of class name fragments and tries to find a matching <div> element on the page.
+    Returns the first successfully found element.
+
+    Args:
+        driver (selenium.webdriver): The active Selenium WebDriver instance.
+        selectors (list of str): A list of class name substrings to search for in <div> elements.
+
+    Returns:
+        WebElement or None: The first matching WebElement if found, otherwise None.
+
+    """
     longdesc_element = None
     for class_name in selectors:
         try:
@@ -122,7 +153,6 @@ def get_longdesc_ele(driver, selectors):
         print("Element not found.")
 
 def get_long_description_from_siblings(driver, figure_element):
-    print("got into sibling flow")
     """
     Extract long description text from sibling elements of the figure
 
@@ -216,7 +246,6 @@ def find_long_description(figure):
         "div[class*='Long-desc-content']",  # Class name contains Long-desc-content
         "div[class*='StyleLongDescription']",  # Class contains StyleLongDescription
         "div[class*='longdesc']",  # Class contains longdesc (case insensitive)
-        ".yQewx",  # Using the specific class from the example
         "div[class*='long'][class*='desc']",  # Class contains both 'long' and 'desc'
         # Add more selectors as you discover different patterns
     ]
@@ -281,7 +310,7 @@ def detect_named_colors(text):
 
 def process_iframe_recursively(driver, video_urls, image_names, section_heading, depth=0, max_depth=5):
     """
-    Recursively process iframes to extract videos and images
+    Recursively process iframes to extract videos and images data
 
     Args:
         driver: WebDriver instance
@@ -584,6 +613,22 @@ def extract_images_from_iframes(driver, video_urls, image_names):
 
 
 def process_images_in_page(driver):
+    """
+    Extracts image URLs from the current page, including those within iframes, using Selenium WebDriver.
+
+    This function performs the following steps:
+    - Waits briefly to allow the page to load.
+    - Attempts to extract a section heading (if present).
+    - Searches for heading elements (h1, h2, or h3) on the main page.
+    - If no heading is found, iterates through iframes to locate the first <h1> heading.
+    - Calls `extract_images_from_iframes()` to gather all image URLs and their metadata.
+
+    Args:
+        driver (selenium.webdriver): The active Selenium WebDriver instance for the current page.
+
+    Returns:
+        dict: A dictionary mapping image names to their extracted URLs.
+    """
     time.sleep(2)
     image_urls = {}
     fail_count = 0
@@ -649,6 +694,23 @@ def process_images_in_page(driver):
 
 
 def process_videos_in_page(driver):
+    """
+        Extracts video URLs from the current page, including content inside iframes, using Selenium WebDriver.
+
+        The function performs the following steps:
+        - Waits for the page to load.
+        - Attempts to determine the current page number from a known input field or div.
+        - Tries to extract a section heading and the first heading element on the page (h1, h2, or h3).
+        - If no heading is found on the main page, it searches inside iframes for a heading element.
+        - Calls `extract_videos_from_iframes()` to gather all video URLs and their associated metadata.
+        - Handles basic exceptions and prints debug logs for progress tracking.
+
+        Args:
+            driver (selenium.webdriver): The active Selenium WebDriver instance pointing to the page to process.
+
+        Returns:
+            dict: A dictionary containing the extracted video URLs keyed by descriptive names or IDs.
+    """
     time.sleep(2)
     fail_count = 0
     image_names = []

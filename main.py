@@ -33,6 +33,23 @@ from workbook_helper import create_workbook, format_cells
 
 
 def get_paragraph_from_url(driver, url):
+    """
+        Opens a URL in a new browser tab using Selenium WebDriver and extracts all text from the page body.
+
+        The function:
+        - Opens the given URL in a new browser tab.
+        - Waits briefly for the page to load (uses `time.sleep`, but `WebDriverWait` is recommended for robustness).
+        - Extracts the visible text content from the <body> tag.
+        - Closes the new tab and switches back to the original tab.
+
+        Args:
+            driver (selenium.webdriver): The active Selenium WebDriver instance.
+            url (str): The URL of the page from which to extract the paragraph text.
+
+        Returns:
+            tuple: A tuple containing the WebDriver instance and the extracted text (str).
+                   If an error occurs, returns the WebDriver instance and an empty string.
+    """
     driver.execute_script("window.open(arguments[0], '_blank');", url)
     driver.switch_to.window(driver.window_handles[-1])
     time.sleep(2)  # Or use WebDriverWait for more robustness
@@ -54,6 +71,11 @@ def get_paragraph_from_url(driver, url):
 
 
 def image_url_to_base64(url):
+    """
+    image url -> base64 encoded string
+    :param url:
+    :return: base64 encoded image
+    """
     #print(url)
     response = requests.get(url)
     # #print(response.close)
@@ -61,6 +83,21 @@ def image_url_to_base64(url):
     return base64.b64encode(response.content).decode('utf-8')
 
 def get_page_number(driver):
+    """
+        Extracts the current page number from a web page using Selenium WebDriver.
+
+        This function attempts to:
+        - Scroll to the bottom of the page to ensure all content is loaded.
+        - Locate and extract the value from a known input field (using `page_form_xpath`).
+        - If that fails, tries a backup XPath.
+        - If both fail, attempts to retrieve the page number from a different element (using `page_number_xpath`).
+
+        Args:
+            driver (selenium.webdriver): The active Selenium WebDriver instance used to interact with the page.
+
+        Returns:
+            str: The extracted page number as a string. If the page number cannot be found, returns "-".
+    """
     try:
         time.sleep(1)
         driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
@@ -87,7 +124,7 @@ def get_page_number(driver):
 
 
 
-
+# setup driver for page traversal
 driver = setup_driver(run_url)
 print("done setting up driver")
 all_urls, course_name = get_all_urls(driver)
@@ -95,8 +132,6 @@ print("done getting all urls")
 print(all_urls)
 images_data, video_data = [], []
 sno = 0
-
-
 
 wb, output_file = None, None
 
@@ -129,14 +164,14 @@ for url in all_urls:    #page iteration
         images_data = process_images_in_page(driver)
     if run_videos_flow:
         video_data = process_videos_in_page(driver)
+
     page_number = get_page_number(driver)
+
     if run_images_flow:
         sno, image_report = gen_image_report(wb, output_file, images_data, sno, url, page_number)
 
-
     if run_videos_flow:
         sno, video_report = gen_video_report(wb, output_file, video_data, sno, url, page_number)
-
 
 
 if run_images_flow:

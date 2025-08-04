@@ -32,7 +32,16 @@ def evaluate_color_references(text):
         return "-"
 
 def gen_image_report(wb, output_file, video_urls, sno, current_url, page_number):
-
+    """
+    generates image report with scraped data
+    :param wb: workbook object
+    :param output_file: xlsx file name
+    :param video_urls: dictionary of video urls
+    :param sno: last updated s.no.
+    :param current_url: current page url
+    :param page_number: current page number
+    :return: last s.no. and generated image report with scraped data
+    """
     ws = wb.active
     data = []
 
@@ -99,7 +108,16 @@ def gen_image_report(wb, output_file, video_urls, sno, current_url, page_number)
 
 
 def gen_video_report(wb, output_file, video_urls, sno, current_url, page_number):
-
+    """
+    generates video report with scraped data
+    :param wb: workbook object
+    :param output_file: xlsx file name
+    :param video_urls: dictionary of video urls
+    :param sno: last updated s.no.
+    :param current_url: current page url
+    :param page_number: current page number
+    :return: last s.no. and generated video report with scraped data
+    """
     ws = wb.active
     data = []
 

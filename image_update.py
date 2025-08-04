@@ -88,6 +88,12 @@ def  download_image(url, driver):
 
 #Load workbook
 def add_images(xlsx, driver):
+    """
+    Add images to excel after report is generated
+    :param xlsx:
+    :param driver:
+    :return: Updated xlsx with images added.
+    """
     wb = load_workbook(xlsx)
     #wb = load.workbook(xlsx)
     ws = wb.active  # Use wb['SheetName'] if needed
