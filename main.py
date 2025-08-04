@@ -1,0 +1,152 @@
+import json
+import os
+import re
+import time
+import io
+import base64
+import requests
+import openpyxl
+
+from datetime import datetime
+from PIL import Image as PILImage
+from bs4 import BeautifulSoup
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.reader.excel import load_workbook
+from selenium import webdriver
+from selenium.common import TimeoutException, NoSuchElementException, ElementClickInterceptedException
+from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from webdriver_manager.microsoft import EdgeChromiumDriverManager
+from openpyxl.drawing.image import Image
+from io import BytesIO
+
+from image_update import add_images
+from setupDriver import setup_driver
+from nav import get_all_urls
+from process_iframes import process_images_in_page, process_videos_in_page
+from gen_report import gen_image_report,gen_video_report
+from config import *
+from workbook_helper import create_workbook, format_cells
+
+
+def get_paragraph_from_url(driver, url):
+    driver.execute_script("window.open(arguments[0], '_blank');", url)
+    driver.switch_to.window(driver.window_handles[-1])
+    time.sleep(2)  # Or use WebDriverWait for more robustness
+
+    try:
+        # Wait until the div with id=longdescid is present
+        p_text = driver.find_element(By.TAG_NAME, "body").text
+        # print("found ",p_text)
+        driver.close()
+        driver.switch_to.window(driver.window_handles[0])
+
+        return driver, p_text
+
+    except Exception as e:
+        print("❌ Error extracting paragraph:", e)
+        driver.close()
+        driver.switch_to.window(driver.window_handles[0])
+        return driver, ""
+
+
+def image_url_to_base64(url):
+    #print(url)
+    response = requests.get(url)
+    # #print(response.close)
+    # #print(response.status_code)
+    return base64.b64encode(response.content).decode('utf-8')
+
+def get_page_number(driver):
+    try:
+        time.sleep(1)
+        driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
+        time.sleep(2)
+        page_number = "-"
+        try:
+            page_input_element = driver.find_element(By.XPATH, page_form_xpath)
+            page_number = str(page_input_element.get_attribute("value"))
+        except:
+            try:
+                page_form_xpath_bkp = r"/html/body/div[1]/div[2]/div[4]/div[2]/span/div[1]/span/div/div/input"
+                page_input_element = driver.find_element(By.XPATH, page_form_xpath_bkp)
+                page_number = str(page_input_element.get_attribute("value"))
+            except:
+                pass
+        if page_number == "-":
+            page_number_div = driver.find_element(By.XPATH, page_number_xpath)
+            page_number = str(page_number_div.text)
+    except Exception as e:
+        # print(f"An error occurred in {e}")
+        page_number = "-"
+
+    return page_number
+
+
+
+
+driver = setup_driver(run_url)
+print("done setting up driver")
+all_urls, course_name = get_all_urls(driver)
+print("done getting all urls")
+print(all_urls)
+images_data, video_data = [], []
+sno = 0
+
+
+
+wb, output_file = None, None
+
+if run_images_flow:
+    wb, output_file = create_workbook(course_name)
+    workbook = wb
+
+if run_videos_flow:
+    wb, output_file = create_workbook(course_name, True)
+    workbook = wb
+
+for url in all_urls:    #page iteration
+    try:
+        driver.get(url)
+    except:
+        print("Error in Navigation URL not reachable")
+        break
+
+    # scroll to end
+    try:
+        print("scrolling down")
+        time.sleep(1)
+        driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
+    except:
+        print("Error in scroll to end")
+
+    time.sleep(page_loop_delay)
+
+    if run_images_flow:
+        images_data = process_images_in_page(driver)
+    if run_videos_flow:
+        video_data = process_videos_in_page(driver)
+    page_number = get_page_number(driver)
+    if run_images_flow:
+        sno, image_report = gen_image_report(wb, output_file, images_data, sno, url, page_number)
+
+
+    if run_videos_flow:
+        sno, video_report = gen_video_report(wb, output_file, video_data, sno, url, page_number)
+
+
+
+if run_images_flow:
+    format_cells(wb, image_report)
+
+    #add images
+    add_images(image_report, driver)
+
+if run_videos_flow:
+    format_cells(wb, video_report)
+
+
+print("="*10,"Finshed Execution","="*10)
