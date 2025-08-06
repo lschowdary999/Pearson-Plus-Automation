@@ -44,83 +44,168 @@ def get_paragraph_from_url(driver, url):
         return driver, ""
 
 
+# def get_long_description_from_siblings_bs4(figure_element, driver):
+#     """
+#     Extract long description text from sibling elements of the figure using BeautifulSoup
+#
+#     Args:
+#         figure_element: A Selenium WebElement representing a figure
+#
+#     Returns:
+#         str: The extracted long description text, or empty string if not found
+#     """
+#     try:
+#         # Get the parent element's HTML
+#         parent_html = figure_element.get_attribute('outerHTML')
+#         # Parse with BeautifulSoup
+#         soup = BeautifulSoup(parent_html, 'html.parser')
+#         # #print(soup)
+#         # Find the figure element in the soup
+#         figure_soup = soup.find('figure')
+#         found_aria = False
+#
+#         image = figure_soup.find("img")
+#
+#         # print("sowjnaya searching for img", "************* Figure Imagee ***************", figure_soup, "------>", image)
+#         if image:
+#             try:
+#                 desc_id = image.get("aria-describedby").replace("longdesc_", "")  # .replace("_","-")
+#             except:
+#                 return None
+#             if desc_id:
+#
+#                 found_aria = desc_id
+#                 # print("✅ 'aria-describedby' is present:", desc_id)
+#                 baseurl = f"https://plus.pearson.com/eps/pearson-reader/api/item/36e981a4-08d1-4866-a63b-d465277130f2/1/file/young-upwmp-15e-etext_eText_v5/OPS/longalt/{desc_id}.xhtml#longdescid"
+#                 # baseurl = images_baseurl.format(desc_id,desc_id)
+#                 previous_url = driver.current_url
+#
+#                 driver, found_aria = get_paragraph_from_url(driver, baseurl)
+#                 # driver.get(previous_url)
+#                 # next_element = driver.find_element(By.XPATH,"/html/body/div[1]/div[2]/div[1]/div/div/div[1]/div/div[1]/div/ul/div[2]/div/svg")
+#             else:
+#                 print("❌ 'aria-describedby' is missing.")
+#
+#         # Look for the longdesccontent div that is a sibling to the figure's parent div
+#         if figure_soup:
+#             # Navigate to the parent's parent (the container of both the figure and longdesccontent)
+#             parent_div = figure_soup.parent
+#
+#             # Look for the longdesccontent div among the siblings or children of parent
+#             longdesc_div = parent_div.find_next_sibling('div')
+#             if longdesc_div:
+#                 longdesc_content = longdesc_div.find('div', class_='longdesccontent')
+#                 if longdesc_content:
+#                     # Extract and join all paragraph texts
+#                     paragraphs = longdesc_content.find_all('p')
+#                     if paragraphs:
+#                         return '\n\n'.join(p.get_text(strip=True) for p in paragraphs)
+#
+#                     # If no paragraphs, try to get list items
+#                     list_items = longdesc_content.find_all('li')
+#                     if list_items:
+#                         list_text = '\n• '.join(li.get_text(strip=True) for li in list_items)
+#                         # Add any standalone paragraphs
+#                         standalone_text = longdesc_content.get_text(strip=True)
+#                         for li_text in [li.get_text(strip=True) for li in list_items]:
+#                             standalone_text = standalone_text.replace(li_text, '')
+#                         standalone_text = standalone_text.strip()
+#
+#                         if standalone_text:
+#                             return standalone_text + '\n\n• ' + list_text
+#                         return '• ' + list_text
+#
+#                     # If no structured elements found, get all text
+#                     return longdesc_content.get_text(strip=True)
+#     except Exception as e:
+#         print(f"BS4 extraction error: {str(e)}")
+#
+#     return None
 def get_long_description_from_siblings_bs4(figure_element, driver):
     """
-    Extract long description text from sibling elements of the figure using BeautifulSoup
+    Extract long description text from sibling elements of the figure using BeautifulSoup.
 
     Args:
         figure_element: A Selenium WebElement representing a figure
+        driver: The Selenium WebDriver instance to navigate
 
     Returns:
         str: The extracted long description text, or empty string if not found
     """
     try:
         # Get the parent element's HTML
-        parent_html = figure_element.get_attribute('outerHTML')
+        # parent_html = figure_element.get_attribute('outerHTML')
+        parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
         # Parse with BeautifulSoup
         soup = BeautifulSoup(parent_html, 'html.parser')
-        # #print(soup)
+
         # Find the figure element in the soup
-        figure_soup = soup.find('figure')
-        found_aria = False
+        figure_soup = soup.find('figure',id=figure_element.get_attribute('id'))
+        # print("----",figure_soup)
 
-        image = figure_soup.find("img")
-
-        # print("sowjnaya searching for img", "************* Figure Imagee ***************", figure_soup, "------>", image)
+        # Find the image inside the figure and get its aria-describedby attribute
+        image = figure_soup.find('img')
         if image:
             try:
-                desc_id = image.get("aria-describedby").replace("longdesc_", "")  # .replace("_","-")
-            except:
-                return None
+                # Extract aria-describedby ID value
+                desc_id = image.get("aria-describedby")
+                # print("+++",desc_id)
+                if not desc_id:
+                    return None
+                print(parent_html)
+            except AttributeError:
+                return None  # No aria-describedby found
+
+            # If aria-describedby is found, construct the base URL to fetch the description
             if desc_id:
-                
-                found_aria = desc_id
-                # print("✅ 'aria-describedby' is present:", desc_id)
-                baseurl = f"https://plus.pearson.com/eps/pearson-reader/api/item/36e981a4-08d1-4866-a63b-d465277130f2/1/file/young-upwmp-15e-etext_eText_v5/OPS/longalt/{desc_id}.xhtml#longdescid"
-                # baseurl = images_baseurl.format(desc_id,desc_id)
-                previous_url = driver.current_url
+                # Find the corresponding longdesc div by aria-describedby ID
+                longdesc_div = soup.find('div', id=desc_id)
+                print(longdesc_div)
+                if longdesc_div:
+                    # Find the <a> tag within the longdesc div to get the full description link
+                    link = longdesc_div.find('a')
+                    print(link)
+                    if link:
+                        full_text_url = link.get('href')  # Get the URL to the full text
+                        if full_text_url:
+                            # Dynamically construct the full base URL based on parts of the href attribute
+                            baseurl = construct_dynamic_baseurl(driver, full_text_url)
+                            driver, longdesc_text = get_paragraph_from_url(driver, baseurl)
+                            return longdesc_text
 
-                driver, found_aria = get_paragraph_from_url(driver, baseurl)
-                # driver.get(previous_url)
-                # next_element = driver.find_element(By.XPATH,"/html/body/div[1]/div[2]/div[1]/div/div/div[1]/div/div[1]/div/ul/div[2]/div/svg")
-            else:
-                print("❌ 'aria-describedby' is missing.")
-
-        # Look for the longdesccontent div that is a sibling to the figure's parent div
-        if figure_soup:
-            # Navigate to the parent's parent (the container of both the figure and longdesccontent)
-            parent_div = figure_soup.parent
-
-            # Look for the longdesccontent div among the siblings or children of parent
-            longdesc_div = parent_div.find_next_sibling('div')
-            if longdesc_div:
-                longdesc_content = longdesc_div.find('div', class_='longdesccontent')
-                if longdesc_content:
-                    # Extract and join all paragraph texts
-                    paragraphs = longdesc_content.find_all('p')
-                    if paragraphs:
-                        return '\n\n'.join(p.get_text(strip=True) for p in paragraphs)
-
-                    # If no paragraphs, try to get list items
-                    list_items = longdesc_content.find_all('li')
-                    if list_items:
-                        list_text = '\n• '.join(li.get_text(strip=True) for li in list_items)
-                        # Add any standalone paragraphs
-                        standalone_text = longdesc_content.get_text(strip=True)
-                        for li_text in [li.get_text(strip=True) for li in list_items]:
-                            standalone_text = standalone_text.replace(li_text, '')
-                        standalone_text = standalone_text.strip()
-
-                        if standalone_text:
-                            return standalone_text + '\n\n• ' + list_text
-                        return '• ' + list_text
-
-                    # If no structured elements found, get all text
-                    return longdesc_content.get_text(strip=True)
+        return None  # No description found
     except Exception as e:
         print(f"BS4 extraction error: {str(e)}")
 
     return None
+
+
+def construct_dynamic_baseurl(driver, full_text_url):
+    """
+    Constructs a dynamic base URL from a relative or absolute href in the longdesc link.
+
+    Args:
+        driver: The Selenium WebDriver instance to access page properties
+        full_text_url: The relative or full URL of the long description
+
+    Returns:
+        str: The complete base URL
+    """
+    try:
+        # If the URL is relative, we need to prepend the domain or base URL
+        if full_text_url.startswith('/'):
+            # Assuming the URL is relative, get the domain or base URL from the current page
+            domain = driver.current_url.split("/")[2]  # Extract domain from current page URL
+            baseurl = f"https://{domain}{full_text_url}"
+        else:
+            # If the URL is absolute, return it directly
+            baseurl = full_text_url
+
+        return baseurl
+    except Exception as e:
+        print(f"Error constructing dynamic base URL from {full_text_url}: {str(e)}")
+        return full_text_url  # Fallback to the original URL
+
 
 def get_longdesc_ele(driver, selectors):
     """
