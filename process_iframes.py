@@ -393,6 +393,104 @@ def detect_named_colors(text):
     # Return unique matches, ignoring duplicates
     return list(set(matches))
 
+def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
+    """
+    Opens a URL in a new browser tab and extracts text, while preserving iframe context.
+    
+    Args:
+        driver: Selenium WebDriver instance
+        url: URL to fetch content from
+        iframe_context: Tuple of (iframe_index, iframe_element) to restore context
+    
+    Returns:
+        tuple: (driver, extracted_text)
+    """
+    # Store the current iframe context before switching
+    current_window = driver.current_window_handle
+    
+    # Open new tab
+    driver.execute_script("window.open(arguments[0], '_blank');", url)
+    driver.switch_to.window(driver.window_handles[-1])
+    time.sleep(2)
+
+    try:
+        p_text = driver.find_element(By.TAG_NAME, "body").text
+        driver.close()
+        
+        # Switch back to original window
+        driver.switch_to.window(current_window)
+        
+        # Restore iframe context if it was provided
+        if iframe_context is not None:
+            iframe_index, iframe_element = iframe_context
+            try:
+                # Re-find and switch to the iframe
+                iframes = driver.find_elements(By.TAG_NAME, 'iframe')
+                if iframe_index < len(iframes):
+                    driver.switch_to.frame(iframes[iframe_index])
+                else:
+                    # Fallback: try to switch to the iframe element if still valid
+                    driver.switch_to.frame(iframe_element)
+            except:
+                # If iframe switching fails, we'll handle this in the calling function
+                pass
+        
+        return driver, p_text
+
+    except Exception as e:
+        driver.close()
+        driver.switch_to.window(current_window)
+        
+        # Restore iframe context on error too
+        if iframe_context is not None:
+            iframe_index, iframe_element = iframe_context
+            try:
+                iframes = driver.find_elements(By.TAG_NAME, 'iframe')
+                if iframe_index < len(iframes):
+                    driver.switch_to.frame(iframes[iframe_index])
+            except:
+                pass
+                
+        return driver, ""
+
+
+def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None):
+    """
+    Extract long description text with proper iframe context management.
+    """
+    try:
+        parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
+        soup = BeautifulSoup(parent_html, 'html.parser')
+        figure_soup = soup.find('figure', id=figure_element.get_attribute('id'))
+
+        image = figure_soup.find('img')
+        if image:
+            try:
+                desc_id = image.get("aria-describedby")
+                if not desc_id:
+                    return None
+            except AttributeError:
+                return None
+
+            if desc_id:
+                longdesc_div = soup.find('div', id=desc_id)
+                if longdesc_div:
+                    link = longdesc_div.find('a')
+                    if link:
+                        full_text_url = link.get('href')
+                        if full_text_url:
+                            baseurl = construct_dynamic_baseurl(driver, full_text_url)
+                            # Pass iframe context to preserve it
+                            driver, longdesc_text = get_paragraph_from_url_with_context(
+                                driver, baseurl, iframe_context
+                            )
+                            return longdesc_text
+
+        return None
+    except Exception as e:
+        print(f"BS4 extraction error: {str(e)}")
+        return None
+
 def process_iframe_recursively(driver, video_urls, image_names, section_heading, depth=0, max_depth=5):
     """
     Recursively process iframes to extract videos and images data
@@ -495,14 +593,17 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
 
                     if True:  # video_url not in video_urls:
                         score = "-"
-
+                        iframe_context = (iframe_idx, iframe)
                         # Process long description
                         try:
                             long_desc_found = None
                             link = None
                             if long_desc_found is None:
                                 # print("Searching for long description")
-                                long_desc_found = get_long_description_from_siblings_bs4(images_divs[j], driver)
+                                # long_desc_found = get_long_description_from_siblings_bs4(images_divs[j], driver)
+                                long_desc_found = get_long_description_from_siblings_bs4_fixed(
+                                    images_divs[j], driver, iframe_context
+                                )
                                 # driver.switch_to.frame(iframe)
                                 print("got sibling2", long_desc_found)
                             if long_desc_found is None:
