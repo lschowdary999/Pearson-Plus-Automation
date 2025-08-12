@@ -454,42 +454,235 @@ def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
         return driver, ""
 
 
-def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None):
+# def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None):
+#     """
+#     Extract long description text with proper iframe context management.
+#     """
+#     try:
+#         parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
+#         soup = BeautifulSoup(parent_html, 'html.parser')
+#         figure_soup = soup.find('figure', id=figure_element.get_attribute('id'))
+
+#         image = figure_soup.find('img')
+#         if image:
+#             try:
+#                 desc_id = image.get("aria-describedby")
+#                 if not desc_id:
+#                     return None
+#             except AttributeError:
+#                 return None
+
+#             if desc_id:
+#                 longdesc_div = soup.find('div', id=desc_id)
+#                 if longdesc_div:
+#                     link = longdesc_div.find('a')
+#                     if link:
+#                         full_text_url = link.get('href')
+#                         if full_text_url:
+#                             baseurl = construct_dynamic_baseurl(driver, full_text_url)
+#                             # Pass iframe context to preserve it
+#                             driver, longdesc_text = get_paragraph_from_url_with_context(
+#                                 driver, baseurl, iframe_context
+#                             )
+#                             return longdesc_text
+
+#         return None
+#     except Exception as e:
+#         print(f"BS4 extraction error: {str(e)}")
+#         return None
+
+# def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None):
+#     """
+#     Extract long description text with proper iframe context management.
+#     Works even if the <div class="longdesc"> is outside <figure>.
+#     """
+#     try:
+#         # Get the entire section HTML where the figure lives
+#         section_html = figure_element.find_element(By.XPATH, 'ancestor::section').get_attribute('outerHTML')
+#         soup = BeautifulSoup(section_html, 'html.parser')
+
+#         # Try to identify the correct <figure> block
+#         figure_id = figure_element.get_attribute('id')
+#         if figure_id:
+#             figure_soup = soup.find('figure', id=figure_id)
+#         else:
+#             # Fallback: locate img in this figure by src match
+#             try:
+#                 img_src = figure_element.find_element(By.TAG_NAME, 'img').get_attribute('src')
+#                 figure_soup = soup.find('img', src=lambda s: s and img_src.split('/')[-1] in s)
+#                 if figure_soup:
+#                     figure_soup = figure_soup.find_parent('figure')
+#             except:
+#                 figure_soup = None
+
+#         if not figure_soup:
+#             return None
+
+#         # Extract the aria-describedby from the img
+#         image = figure_soup.find('img')
+#         if not image:
+#             return None
+
+#         desc_id = image.get("aria-describedby")
+#         if not desc_id:
+#             return None
+
+#         # Search for <div> with that ID anywhere in the section
+#         longdesc_div = soup.find('div', id=desc_id)
+#         if not longdesc_div:
+#             return None
+
+#         # Look for <a> inside the div and get href
+#         link = longdesc_div.find('a')
+#         if not link:
+#             return None
+
+#         full_text_url = link.get('href')
+#         if not full_text_url:
+#             return None
+
+#         # Build complete URL and extract text from linked page
+#         baseurl = construct_dynamic_baseurl(driver, full_text_url)
+#         driver, longdesc_text = get_paragraph_from_url_with_context(
+#             driver, baseurl, iframe_context
+#         )
+#         return longdesc_text
+
+#     except Exception as e:
+#         print(f"BS4 extraction error: {str(e)}")
+#         return None
+
+def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None, debug=False):
     """
     Extract long description text with proper iframe context management.
+    Works even if the <div class="longdesc"> is outside <figure> or in a higher-level container.
     """
     try:
-        parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
-        soup = BeautifulSoup(parent_html, 'html.parser')
-        figure_soup = soup.find('figure', id=figure_element.get_attribute('id'))
-
-        image = figure_soup.find('img')
-        if image:
+        # 1️⃣ Try closest container that might hold both figure and longdesc
+        container_elem = None
+        try:
+            container_elem = figure_element.find_element(By.XPATH, 'ancestor::*[contains(@class, "ls_figureset")]')
+        except:
             try:
-                desc_id = image.get("aria-describedby")
-                if not desc_id:
-                    return None
-            except AttributeError:
-                return None
+                container_elem = figure_element.find_element(By.XPATH, 'ancestor::section')
+            except:
+                pass
 
-            if desc_id:
-                longdesc_div = soup.find('div', id=desc_id)
-                if longdesc_div:
-                    link = longdesc_div.find('a')
-                    if link:
-                        full_text_url = link.get('href')
-                        if full_text_url:
-                            baseurl = construct_dynamic_baseurl(driver, full_text_url)
-                            # Pass iframe context to preserve it
-                            driver, longdesc_text = get_paragraph_from_url_with_context(
-                                driver, baseurl, iframe_context
-                            )
-                            return longdesc_text
+        # Fallback: whole page
+        if container_elem:
+            container_html = container_elem.get_attribute('outerHTML')
+        else:
+            container_html = driver.page_source
+            if debug:
+                print("[DEBUG] Using full page HTML for search.")
 
-        return None
+        soup = BeautifulSoup(container_html, 'html.parser')
+        figure_soup = None
+
+        # 2️⃣ Matching attempts
+        # ID match
+        figure_id = figure_element.get_attribute('id')
+        if figure_id:
+            figure_soup = soup.find('figure', id=figure_id)
+            if debug:
+                print(f"[DEBUG] ID match: {figure_id} -> {'Found' if figure_soup else 'Not found'}")
+
+        # src match
+        if not figure_soup:
+            try:
+                img_src = figure_element.find_element(By.TAG_NAME, 'img').get_attribute('src')
+                img_filename = img_src.split('/')[-1]
+                img_tag = soup.find('img', src=lambda s: s and img_filename in s)
+                if img_tag:
+                    figure_soup = img_tag.find_parent('figure')
+                if debug:
+                    print(f"[DEBUG] SRC match: {img_filename} -> {'Found' if figure_soup else 'Not found'}")
+            except Exception as e:
+                if debug:
+                    print(f"[DEBUG] SRC match error: {e}")
+
+        # alt match
+        if not figure_soup:
+            try:
+                img_alt = figure_element.find_element(By.TAG_NAME, 'img').get_attribute('alt')
+                img_tag = soup.find('img', alt=lambda a: a and a.strip() == img_alt.strip())
+                if img_tag:
+                    figure_soup = img_tag.find_parent('figure')
+                if debug:
+                    print(f"[DEBUG] ALT match: '{img_alt}' -> {'Found' if figure_soup else 'Not found'}")
+            except Exception as e:
+                if debug:
+                    print(f"[DEBUG] ALT match error: {e}")
+
+        # first <img> fallback
+        if not figure_soup:
+            img_tag = soup.find('img')
+            if img_tag:
+                figure_soup = img_tag.find_parent('figure') or img_tag
+            if debug:
+                print(f"[DEBUG] Fallback match: {'Found' if figure_soup else 'Not found'}")
+
+        if not figure_soup:
+            if debug:
+                print("[DEBUG] No figure/image found. Returning None.")
+            return None
+
+        # 3️⃣ Get aria-describedby
+        image = figure_soup.find('img')
+        if not image:
+            if debug:
+                print("[DEBUG] No <img> in figure.")
+            return None
+        desc_id = image.get("aria-describedby")
+        if not desc_id:
+            if debug:
+                print("[DEBUG] No aria-describedby.")
+            return None
+        if debug:
+            print(f"[DEBUG] Found aria-describedby: {desc_id}")
+
+        # 4️⃣ Find the <div> with that ID (search container first, then full page)
+        longdesc_div = soup.find('div', id=desc_id)
+        if not longdesc_div:
+            if debug:
+                print("[DEBUG] Not found in container, searching full page.")
+            page_soup = BeautifulSoup(driver.page_source, 'html.parser')
+            longdesc_div = page_soup.find('div', id=desc_id)
+
+        if not longdesc_div:
+            if debug:
+                print(f"[DEBUG] No <div id='{desc_id}'> found.")
+            return None
+
+        # 5️⃣ Extract <a> and follow
+        link = longdesc_div.find('a')
+        if not link:
+            if debug:
+                print("[DEBUG] No link in longdesc div.")
+            return None
+        full_text_url = link.get('href')
+        if not full_text_url:
+            if debug:
+                print("[DEBUG] Link has no href.")
+            return None
+
+        if debug:
+            print(f"[DEBUG] Longdesc link: {full_text_url}")
+
+        # 6️⃣ Fetch description text
+        baseurl = construct_dynamic_baseurl(driver, full_text_url)
+        driver, longdesc_text = get_paragraph_from_url_with_context(driver, baseurl, iframe_context)
+        if debug:
+            print("[DEBUG] Long description fetched." if longdesc_text else "[DEBUG] Long description empty.")
+        return longdesc_text
+
     except Exception as e:
         print(f"BS4 extraction error: {str(e)}")
         return None
+
+
+
+
 
 def process_iframe_recursively(driver, video_urls, image_names, section_heading, depth=0, max_depth=5):
     """
@@ -536,6 +729,10 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
 
             # Process each image/video
             for j in range(len(images_divs)):
+                img_tags = images_divs[j].find_elements(By.TAG_NAME, 'img')
+                if not img_tags:
+                    print(f"[DEBUG] Skipping figure index {j} — no <img> found.")
+                    continue  # go to next figure
                 driver.execute_script("arguments[0].scrollIntoView();", images_divs[j])
 
                 # Wait for a few seconds to let the page load completely
@@ -668,7 +865,9 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
                                 except:
                                     long_desc = "-"
                             else:
+                                print("----- ld found ------")
                                 long_desc = long_desc_found
+                                print(long_desc)
 
                             # Process the image with LLaVA API
                             if long_desc != "":
