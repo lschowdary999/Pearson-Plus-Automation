@@ -225,10 +225,12 @@ def get_longdesc_ele(driver, selectors):
     longdesc_element = None
     for class_name in selectors:
         try:
-            longdesc_element = driver.find_element_by_css_selector(f"div[class*='{class_name}']")
+            longdesc_element = driver.find_element(By.CSS_SELECTOR, f"div[class='{class_name}']")
             if longdesc_element:
                 break
-        except:
+        except Exception as e:
+            print("error ",class_name,e)
+
             continue
 
     if longdesc_element:
@@ -255,7 +257,7 @@ def get_long_description_from_siblings(driver, figure_element):
         # Look for longdesccontent as a direct child of the parent
         # longdesc_element = parent.find_element(By.XPATH, "./div/div[@class='pearson-component longdesccontent']")
         # longdesc_element = parent.find_element_by_css_selector("div[class*='Long-desc-content']")
-        longdesc_element = get_paragraph_from_url(parent, long_desc_class)
+        longdesc_element = get_longdesc_ele(parent, long_desc_class)
         longdesc_element = longdesc_element.get_attribute('outerHTML')
         print("found_long")
         soup = BeautifulSoup(longdesc_element, 'html.parser')
@@ -267,6 +269,23 @@ def get_long_description_from_siblings(driver, figure_element):
         #     return longdesc_element.text.strip()
     except:
         print("failed try 1")
+        try:
+            parent = figure_element.find_element(By.XPATH, "./..")
+            # print(parent.get_attribute('outerHTML'))
+            
+
+            # Look for longdesccontent as a direct child of the parent
+            # longdesc_element = parent.find_element(By.XPATH, "./div/div[@class='pearson-component longdesccontent']")
+            # longdesc_element = parent.find_element_by_css_selector("div[class*='Long-desc-content']")
+            longdesc_element = get_longdesc_ele(parent, long_desc_class)
+            longdesc_element = longdesc_element.get_attribute('outerHTML')
+            print("found_long")
+            soup = BeautifulSoup(longdesc_element, 'html.parser')
+            longdesc_element = soup.get_text(separator='\n')
+            if longdesc_element:
+                return longdesc_element
+        except:
+            print("failed try 2")
         pass
 
     try:
@@ -995,6 +1014,256 @@ def extract_images_from_iframes(driver, video_urls, image_names):
     except Exception as e:
         print(f"Error in extract_videos_from_iframes: {e}")
         return video_urls
+    
+def extract_images_from_page(driver, video_urls=None, image_names=None):
+    """
+    Extract images from the main page (non-iframe content) and also inside iframes.
+    Reuses the same processing logic as extract_images_from_iframes for consistency.
+
+    Args:
+        driver (selenium.webdriver): Active Selenium WebDriver instance.
+        video_urls (dict): Existing dictionary to store image metadata.
+        image_names (list): List to track processed image filenames.
+
+    Returns:
+        dict: Updated video_urls dictionary with extracted image data.
+    """
+    if video_urls is None:
+        video_urls = {}
+    if image_names is None:
+        image_names = []
+    current_section_heading = ""
+    images_divs = driver.find_elements(By.TAG_NAME, 'figure')
+    depth = "root"
+    print(f"Found {len(images_divs)} images in iframe at depth {depth}")
+
+    # Process each image/video
+    for j in range(len(images_divs)):
+        img_tags = images_divs[j].find_elements(By.TAG_NAME, 'img')
+        if not img_tags:
+            print(f"[DEBUG] Skipping figure index {j} — no <img> found.")
+            continue  # go to next figure
+        driver.execute_script("arguments[0].scrollIntoView();", images_divs[j])
+
+        # Wait for a few seconds to let the page load completely
+        time.sleep(1)
+        try:
+            try:
+                img = images_divs[j].find_element(By.TAG_NAME, 'img')
+            except:
+                # print("img not found ",j)
+                element_html = images_divs[j].get_attribute('outerHTML')
+
+                # Parse the HTML with BeautifulSoup
+                soup = BeautifulSoup(element_html, 'html.parser')
+
+                # Now you can work with the element using BeautifulSoup
+                # print(soup.prettify())
+            video_url = img.get_attribute('src')
+
+            # Extract image using the same logic as before
+            cookies = driver.get_cookies()
+            cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
+
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+            }
+
+            response = requests.get(video_url, headers=headers, cookies=cookies_dict)
+
+            if response.status_code == 200:
+                with open('video_image.jpg', 'wb') as file:
+                    file.write(response.content)
+                img_screenshot = response.content
+            else:
+                continue
+
+            # Check for duplicate images
+            # try:
+            #     image_name = os.path.basename(video_url)
+            #     if image_name in image_names:
+            #         continue
+            #     else:
+            #         image_names.append(image_name)
+            # except:
+            #     pass
+
+            video_alt = img.get_attribute('alt')
+            # print(video_alt)
+            element_html = images_divs[j].get_attribute('outerHTML')
+
+            # Parse the HTML with BeautifulSoup
+            soup = BeautifulSoup(element_html, 'html.parser')
+
+            # Now you can work with the element using BeautifulSoup
+            # print(soup.prettify())
+
+            if True:  # video_url not in video_urls:
+                score = "-"
+                iframe_context = None
+                # Process long description
+                try:
+                    long_desc_found = None
+                    link = None
+                    if long_desc_found is None:
+                        # print("Searching for long description")
+                        # long_desc_found = get_long_description_from_siblings_bs4(images_divs[j], driver)
+                        long_desc_found = get_long_description_from_siblings_bs4_fixed(
+                            images_divs[j], driver, iframe_context
+                        )
+                        # driver.switch_to.frame(iframe)
+                        print("got sibling2", long_desc_found)
+                    if long_desc_found is None:
+                        try:
+                            print("entered fining sibling")
+                            long_desc_found = get_long_description_from_siblings(driver, images_divs[j])
+                            print("finding siblings ****", long_desc_found)
+                        except Exception as e:
+                            print(f"Failed to find sibling long description: {str(e)}")
+                            pass
+                    if long_desc_found is None: long_desc_found = get_long_description(images_divs[j])
+                    # print("found *******", long_desc_found)
+                    if long_desc_found is None:
+                        try:
+                            # Look for the figure container first
+                            figure_container = images_divs[j]
+                            # Then find the long description div within that figure
+                            long_desc_div = find_long_description(figure_container)
+
+                            # Get the text content
+                            long_desc_found = long_desc_div.text
+
+                            # If that doesn't have content, try getting all paragraph elements within it
+                            if not long_desc_found or long_desc_found.strip() == "":
+                                p_elements = long_desc_div.find_elements(By.TAG_NAME, "p")
+                                long_desc_found = " ".join([p.text for p in p_elements if p.text.strip()])
+
+                        except Exception as e:
+                            # Optionally log the exception
+                            # print(f"Failed to find style-based long description: {str(e)}")
+                            pass
+
+                    # Try to find longdesc in sibling paragraph
+                    if long_desc_found is None:
+                        try:
+                            sibling_p = images_divs[j].find_element(By.XPATH, 'following-sibling::p[1]')
+                            a_tag = sibling_p.find_element(By.XPATH, './/a[contains(@class, "longdesc")]')
+                            link = a_tag.get_attribute('href')
+
+                            response = requests.get(link, cookies=cookies_dict)
+
+                            if response.status_code == 200:
+                                soup = BeautifulSoup(response.text, 'html.parser')
+                                body_text = soup.body.get_text(separator='\n', strip=True)
+                                long_desc_found = body_text
+                        except:
+                            try:
+                                longdesc_content = images_divs[j].find_element(By.XPATH, "./../..")
+                                longdesc_content = longdesc_content.find_element(By.XPATH,
+                                                                                    ".//div[@class='pearson-component longdesccontent']")
+                                ld = longdesc_content.get_attribute("outerHTML")
+                                soup = BeautifulSoup(ld, "html.parser")
+                                long_desc_found = soup.get_text(separator=" ")
+                            except:
+                                pass
+
+                    score2 = "-"
+                    if long_desc_found is None:
+                        try:
+                            long_desc = images_divs[j].find_element(By.CLASS_NAME, "longdesccontent")
+                            long_desc = str(long_desc.get_attribute('innerHTML'))
+                        except:
+                            long_desc = "-"
+                    else:
+                        print("----- ld found ------")
+                        long_desc = long_desc_found
+                        print(long_desc)
+
+                    # Process the image with LLaVA API
+                    if long_desc != "":
+                        base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                        prompt = "You are an accessibility expert. Please review the following alt text for clarity, accuracy, and compliance with WCAG 2.1 guidelines. Alt Text: '{}' Is the alt text appropriate? If not, suggest a better version and explain why.".format(
+                            video_alt + long_desc)
+                        score2 = llava_34b_API(base64data, prompt)
+
+                        prompt = "Analyze the given image and determine whether it is decorative or study-related. Respond 'No' for images such as portraits, icons, logos, and landscapes that do not convey technical or instructional content. Respond 'Yes' for images like engineering drawings, graphs, tables, shapes, and flowcharts, which contain structured or technical information relevant for learning or analysis. Provide only 'Yes' or 'No' in your response, without any additional content."
+                        score3 = llava_34b_API(base64data, prompt)
+                    else:
+                        base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                        prompt = "You are an accessibility expert. Please review the following alt text for clarity, accuracy, and compliance with WCAG 2.1 guidelines. Alt Text: '{}' Is the alt text appropriate? If not, suggest a better version and explain why.".format(
+                            video_alt)
+                        score2 = llava_34b_API(base64data, prompt)
+
+                        prompt = "Analyze the given image and determine whether it is decorative or study-related. Respond 'No' for images such as portraits, icons, logos, and landscapes that do not convey technical or instructional content. Respond 'Yes' for images like engineering drawings, graphs, tables, shapes, and flowcharts, which contain structured or technical information relevant for learning or analysis. Provide only 'Yes' or 'No' in your response, without any additional content."
+                        score3 = llava_34b_API(base64data, prompt)
+
+                except Exception as e:
+                    print("Got error ", e)
+                    long_desc = "-"
+                    score2 = "-"
+                    score3 = "-"
+
+                # Additional checks for alt text only if we haven't already done them
+                if video_alt != "" and score2 == "-":
+                    base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                    prompt = "You are an accessibility expert. Please review the following alt text for clarity, accuracy, and compliance with WCAG 2.1 guidelines. Alt Text: '{}' Is the alt text appropriate? If not, suggest a better version and explain why.".format(
+                        video_alt)
+                    score2 = llava_34b_API(base64data, prompt)
+
+                # Combine alt text and long desc if both exist
+                if video_alt != "" and long_desc != "":
+                    combined_alt = video_alt + long_desc
+                elif video_alt != "":
+                    combined_alt = video_alt
+                else:
+                    combined_alt = ""
+
+                # Check for irrelevant text
+                irr_text_score = "-"
+                if combined_alt:
+                    base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                    prompt = "'{}' Check if the alt text contains any extra or irrelevant descriptions that are not present in the image and evaluate its correctness based on the following: Start with 100%. For every instance of extra or irrelevant text, deduct 25% from the score. If no extra or irrelevant text is found, give a score of 100%.".format(
+                        combined_alt)
+                    irr_text_score = llava_34b_API(base64data, prompt)
+
+                # Check for irrelevant labels
+                irr_text_score2 = "-"
+                if combined_alt:
+                    base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                    prompt = "'{}' Compare the alt text provided with the given image to ensure it correctly matches the labels, text, and dimensions shown in the image. Follow these steps: Identify all labels, text, and dimensions present in the image. Compare each label, text, and dimension in the alt text against those identified in the image. Highlight any text or dimensions in the alt text that are not present in the image as irrelevant or extra. Highlight any text or dimensions present in the image but missing from the alt text as missing information. If the alt text contains any irrelevant or extra information that is not visible in the image, mark it explicitly as incorrect. If the alt text omits key details visible in the image, mention them as missing details.".format(
+                        combined_alt)
+                    irr_text_score2 = llava_34b_API(base64data, prompt)
+
+                # Check for color references
+                irr_text_score3 = "-"
+                base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                prompt = "Does this image contain colourful content. Give answer in Yes or No Only"
+                irr_text_score3 = llava_34b_API(base64data, prompt)
+
+                try:
+                    if "yes" in irr_text_score3.lower():
+                        colors = detect_named_colors(combined_alt)
+                        if len(colors) > 0:
+                            irr_text_score3 = "Pass"
+                        else:
+                            irr_text_score3 = "Fail"
+                    elif "no" in irr_text_score3.lower():
+                        colors = detect_named_colors(combined_alt)
+                        if len(colors) > 0:
+                            irr_text_score3 = "Fail"
+                        else:
+                            irr_text_score3 = "Pass"
+                except:
+                    irr_text_score3 = "Pass"
+
+                # Store all extracted information
+                video_urls[video_url] = (current_section_heading, video_alt, score, long_desc, score2, score3,
+                                            irr_text_score, irr_text_score2, irr_text_score3)  # img_screenshot)
+
+        except Exception as e:
+            # print(f"Error processing image at depth {depth}: {e}")
+            continue
+
 
 
 def process_images_in_page(driver):
@@ -1063,6 +1332,7 @@ def process_images_in_page(driver):
 
         # print("url", driver.current_url)
         image_urls = extract_images_from_iframes(driver, image_urls, image_names)
+        image_urls += extract_images_from_page(driver, image_urls, image_names)
         # print(video_urls)
 
         time.sleep(0.25)
