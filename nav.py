@@ -153,6 +153,8 @@ def expand_toc_content(driver):
         """
 
         driver.execute_script(script)
+        driver.execute_script(script)
+        driver.execute_script(script)
         time.sleep(1)
         return driver
     except:

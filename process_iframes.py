@@ -1,4 +1,4 @@
-import re
+import re, os
 import time, requests, base64
 from selenium.webdriver.common.by import By
 from bs4 import BeautifulSoup
@@ -229,7 +229,7 @@ def get_longdesc_ele(driver, selectors):
             if longdesc_element:
                 break
         except Exception as e:
-            print("error ",class_name,e)
+            # print("error ",class_name,e)
 
             continue
 
@@ -251,8 +251,17 @@ def get_long_description_from_siblings(driver, figure_element):
         str: The extracted long description text, or empty string if not found
     """
     try:
+        img = figure_element.find_element(By.TAG_NAME, "img")
+        aria_desc = img.get_attribute("aria-describedby")
+        print("aria desc:",aria_desc)
+
+    except:
+        print("aria desc error not found in fugure")
+
+
+    try:
         # Try to find the parent of the figure
-        parent = figure_element.find_element(By.XPATH, "./../..")
+        parent = figure_element.find_element(By.XPATH, "./..")
 
         # Look for longdesccontent as a direct child of the parent
         # longdesc_element = parent.find_element(By.XPATH, "./div/div[@class='pearson-component longdesccontent']")
@@ -270,7 +279,7 @@ def get_long_description_from_siblings(driver, figure_element):
     except:
         print("failed try 1")
         try:
-            parent = figure_element.find_element(By.XPATH, "./..")
+            parent = figure_element.find_element(By.XPATH, "./../..")
             # print(parent.get_attribute('outerHTML'))
             
 
@@ -727,6 +736,7 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
     # print(f"Found {len(iframes)} iframes at depth {depth}")
 
     for iframe_idx, iframe in enumerate(iframes):
+        print("iframe src",iframe.get_attribute('src'))
         try:
             # Switch to the iframe
             driver.switch_to.frame(iframe)
@@ -741,6 +751,9 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
                     current_section_heading = section_heading
             except:
                 current_section_heading = section_heading
+
+            bare_imgs = driver.find_elements(By.TAG_NAME, 'img')
+            print(f"Found {len(bare_imgs)} bare <img> tags at depth {depth}")
 
             # Process images within this iframe
             images_divs = driver.find_elements(By.TAG_NAME, 'figure')
@@ -788,14 +801,14 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
                         continue
 
                     # Check for duplicate images
-                    # try:
-                    #     image_name = os.path.basename(video_url)
-                    #     if image_name in image_names:
-                    #         continue
-                    #     else:
-                    #         image_names.append(image_name)
-                    # except:
-                    #     pass
+                    try:
+                        image_name = os.path.basename(video_url)
+                        if image_name in image_names:
+                            continue
+                        else:
+                            image_names.append(image_name)
+                    except:
+                        pass
 
                     video_alt = img.get_attribute('alt')
                     # print(video_alt)
@@ -972,7 +985,69 @@ def process_iframe_recursively(driver, video_urls, image_names, section_heading,
                 except Exception as e:
                     # print(f"Error processing image at depth {depth}: {e}")
                     continue
+            
 
+            for img in bare_imgs:
+                try:
+                    parent_tag = img.find_element(By.XPATH, "./../..").tag_name.lower()
+                    if parent_tag == "figure":
+                        continue  # skip images already handled in <figure>
+                except:
+                    pass
+
+                driver.execute_script("arguments[0].scrollIntoView();", img)
+                time.sleep(1)
+
+                video_url = img.get_attribute("src")
+                if not video_url:
+                    continue
+
+                # Prevent duplicates
+                image_name = os.path.basename(video_url)
+                if image_name in image_names:
+                    continue
+                image_names.append(image_name)
+
+                # Download image
+                cookies = driver.get_cookies()
+                cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
+                headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+                response = requests.get(video_url, headers=headers, cookies=cookies_dict)
+                if response.status_code != 200:
+                    continue
+                img_screenshot = response.content
+
+                # Extract alt text
+                video_alt = img.get_attribute("alt") or ""
+
+                # Extract long description if aria-describedby exists
+                long_desc = "-"
+                aria_desc_id = img.get_attribute("aria-describedby")
+                if aria_desc_id:
+                    try:
+                        desc_element = driver.find_element(By.ID, aria_desc_id)
+                        long_desc = desc_element.text.strip()
+                    except:
+                        pass
+
+                # Combine alt + longdesc
+                combined_alt = video_alt + " " + long_desc if long_desc != "-" else video_alt
+
+                # (Optional: Reuse your llava checks here — minimal version below)
+                score2, score3, irr_text_score, irr_text_score2, irr_text_score3 = "-", "-", "-", "-", "Pass"
+
+                # Store results
+                video_urls[video_url] = (
+                    current_section_heading,
+                    video_alt,
+                    "-",  # score placeholder
+                    long_desc,
+                    score2,
+                    score3,
+                    irr_text_score,
+                    irr_text_score2,
+                    irr_text_score3,
+                )
             # Now process nested iframes recursively before switching back
             video_urls = process_iframe_recursively(driver, video_urls, image_names, current_section_heading, depth + 1,
                                                     max_depth)
@@ -1009,8 +1084,9 @@ def extract_images_from_iframes(driver, video_urls, image_names):
             section_heading = "-"
 
         # Start recursive processing from the top level
-        return process_iframe_recursively(driver, video_urls, image_names, section_heading)
-
+        # iframes = driver.find_elements(By.TAG_NAME, 'iframe')
+        video_urls = process_iframe_recursively(driver, video_urls, image_names, section_heading)
+        return video_urls
     except Exception as e:
         print(f"Error in extract_videos_from_iframes: {e}")
         return video_urls
@@ -1079,14 +1155,14 @@ def extract_images_from_page(driver, video_urls=None, image_names=None):
                 continue
 
             # Check for duplicate images
-            # try:
-            #     image_name = os.path.basename(video_url)
-            #     if image_name in image_names:
-            #         continue
-            #     else:
-            #         image_names.append(image_name)
-            # except:
-            #     pass
+            try:
+                image_name = os.path.basename(video_url)
+                if image_name in image_names:
+                    continue
+                else:
+                    image_names.append(image_name)
+            except:
+                pass
 
             video_alt = img.get_attribute('alt')
             # print(video_alt)
@@ -1263,10 +1339,75 @@ def extract_images_from_page(driver, video_urls=None, image_names=None):
         except Exception as e:
             # print(f"Error processing image at depth {depth}: {e}")
             continue
+    
+    bare_imgs = driver.find_elements(By.TAG_NAME, 'img')
+    print(f"Found {len(bare_imgs)} bare <img> tags at depth {depth}")
+
+    for img in bare_imgs:
+        try:
+            parent_tag = img.find_element(By.XPATH, "./../..").tag_name.lower()
+            if parent_tag == "figure":
+                continue  # skip images already handled in <figure>
+        except:
+            pass
+
+        driver.execute_script("arguments[0].scrollIntoView();", img)
+        time.sleep(1)
+
+        video_url = img.get_attribute("src")
+        if not video_url:
+            continue
+
+        # Prevent duplicates
+        image_name = os.path.basename(video_url)
+        if image_name in image_names:
+            continue
+        image_names.append(image_name)
+
+        # Download image
+        cookies = driver.get_cookies()
+        cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
+        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+        response = requests.get(video_url, headers=headers, cookies=cookies_dict)
+        if response.status_code != 200:
+            continue
+        img_screenshot = response.content
+
+        # Extract alt text
+        video_alt = img.get_attribute("alt") or ""
+
+        # Extract long description if aria-describedby exists
+        long_desc = "-"
+        aria_desc_id = img.get_attribute("aria-describedby")
+        if aria_desc_id:
+            try:
+                desc_element = driver.find_element(By.ID, aria_desc_id)
+                long_desc = desc_element.text.strip()
+            except:
+                pass
+
+        # Combine alt + longdesc
+        combined_alt = video_alt + " " + long_desc if long_desc != "-" else video_alt
+
+        # (Optional: Reuse your llava checks here — minimal version below)
+        score2, score3, irr_text_score, irr_text_score2, irr_text_score3 = "-", "-", "-", "-", "Pass"
+
+        # Store results
+        video_urls[video_url] = (
+            current_section_heading,
+            video_alt,
+            "-",  # score placeholder
+            long_desc,
+            score2,
+            score3,
+            irr_text_score,
+            irr_text_score2,
+            irr_text_score3,
+        )
 
 
 
-def process_images_in_page(driver):
+def process_images_in_page(driver, image_names = []):
     """
     Extracts image URLs from the current page, including those within iframes, using Selenium WebDriver.
 
@@ -1286,7 +1427,7 @@ def process_images_in_page(driver):
     time.sleep(2)
     image_urls = {}
     fail_count = 0
-    image_names = []
+    
     firstHeadingInPageFlag = False
     try:
         try:
@@ -1344,7 +1485,7 @@ def process_images_in_page(driver):
         if fail_count == 5:
             print("Error in process_images_in_page")
 
-    return image_urls
+    return image_urls, image_names
 
 
 

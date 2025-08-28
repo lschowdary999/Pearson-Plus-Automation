@@ -13,6 +13,8 @@ from bs4 import BeautifulSoup
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.reader.excel import load_workbook
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
+from selenium.webdriver import ActionChains
 from selenium.common import TimeoutException, NoSuchElementException, ElementClickInterceptedException
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.support.ui import WebDriverWait
@@ -128,8 +130,13 @@ def get_page_number(driver):
 driver = setup_driver(run_url)
 print("done setting up driver")
 all_urls, course_name = get_all_urls(driver)
-print("done getting all urls")
-print(all_urls)
+
+# print(all_urls)
+# course_name = "Test"
+# all_urls = ['https://plus.pearson.com/products/37f028e5-f44d-4a61-9c94-cc1025bc4b7b/pages/urn:pearson:entity:8e44f26e-4197-4eb1-861e-e3646569233b?userPreferredType=read']
+
+# print("done getting all urls")
+# print(all_urls)
 images_data, video_data = [], []
 sno = 0
 
@@ -142,8 +149,13 @@ if run_images_flow:
 if run_videos_flow:
     wb, output_file = create_workbook(course_name, True)
     workbook = wb
-
+image_names = ['print_page_illustration.png']
+i=0
 for url in all_urls:    #page iteration
+    if i%5==0:
+        image_names = ['print_page_illustration.png']
+    i+=1
+
     try:
         driver.get(url)
     except:
@@ -151,17 +163,40 @@ for url in all_urls:    #page iteration
         break
 
     # scroll to end
+    
     try:
         print("scrolling down")
-        time.sleep(1)
+        time.sleep(2)
         driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
-    except:
+        # body = driver.find_element(By.TAG_NAME, 'body')
+        # for i in range(20):
+        #     driver.send_keys(Keys.DOWN)
+        #     time.sleep(0.05)
+    except Exception as e:
+
         print("Error in scroll to end")
+        print(e)
 
     time.sleep(page_loop_delay)
+    # actions = ActionChains(driver)
+
+    # Press Down Arrow 5 times
+    body = driver.find_element(By.TAG_NAME, "body")
+    driver.execute_script("arguments[0].focus();", body)
+    for _ in range(20):
+        print("pressed down")
+        # actions.send_keys(Keys.DOWN).perform()
+        # driver.execute_script("window.scrollBy(0, 100);")
+        
+        ActionChains(driver).move_to_element(body).click().send_keys(Keys.PAGE_DOWN).perform()
+        
+        # body.send_keys(Keys.PAGE_DOWN)
+        # force_scroll(driver, 800)
+        time.sleep(0.2)
 
     if run_images_flow:
-        images_data = process_images_in_page(driver)
+        images_data, updated_image_names = process_images_in_page(driver, image_names)
+        # image_names+=updated_image_names
     if run_videos_flow:
         video_data = process_videos_in_page(driver)
 
