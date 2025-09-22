@@ -30,7 +30,7 @@ from io import BytesIO
 from image_update import add_images
 from setupDriver import setup_driver
 from nav import get_all_urls
-from process_iframes import process_images_in_page_enhanced, process_videos_in_page, is_driver_session_healthy
+from process_iframes import process_images_in_page_fixed, process_videos_in_page, is_driver_session_healthy
 from gen_report import gen_image_report,gen_video_report
 from config import *
 from workbook_helper import create_workbook, format_cells
@@ -241,7 +241,7 @@ for i, url in enumerate(all_urls):    # page iteration
                 debug_log("Starting image processing", "INFO")
                 
                 # Use enhanced iframe processing
-                images_data, updated_image_names = process_images_in_page_enhanced(driver, image_names)
+                images_data, updated_image_names = process_images_in_page_fixed(driver, image_names)
                 total_images_processed += len(images_data)
                 debug_log(f"Processed {len(images_data)} images successfully", "INFO")
                 

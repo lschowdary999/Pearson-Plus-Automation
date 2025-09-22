@@ -13,350 +13,8 @@ from video_helper import extract_videos_from_iframes
 
 def get_paragraph_from_url(driver, url):
     """
-        Opens a URL in a new browser tab using Selenium WebDriver and extracts all text from the page body.
-
-        The function:
-        - Opens the given URL in a new browser tab.
-        - Waits briefly for the page to load (uses `time.sleep`, but `WebDriverWait` is recommended for robustness).
-        - Extracts the visible text content from the <body> tag.
-        - Closes the new tab and switches back to the original tab.
-
-        Args:
-            driver (selenium.webdriver): The active Selenium WebDriver instance.
-            url (str): The URL of the page from which to extract the paragraph text.
-
-        Returns:
-            tuple: A tuple containing the WebDriver instance and the extracted text (str).
-                   If an error occurs, returns the WebDriver instance and an empty string.
+    Opens a URL in a new browser tab using Selenium WebDriver and extracts all text from the page body.
     """
-    driver.execute_script("window.open(arguments[0], '_blank');", url)
-    driver.switch_to.window(driver.window_handles[-1])
-    time.sleep(2)  # Or use WebDriverWait for more robustness
-
-    try:
-        # Wait until the div with id=longdescid is present
-        p_text = driver.find_element(By.TAG_NAME, "body").text
-        # print("found ",p_text)
-        driver.close()
-        driver.switch_to.window(driver.window_handles[0])
-
-        return driver, p_text
-
-    except Exception as e:
-        # print("❌ Error extracting paragraph:", e)
-        driver.close()
-        driver.switch_to.window(driver.window_handles[0])
-        return driver, ""
-
-def get_long_description_from_siblings_bs4(figure_element, driver):
-    """
-    Extract long description text from sibling elements of the figure using BeautifulSoup.
-
-    Args:
-        figure_element: A Selenium WebElement representing a figure
-        driver: The Selenium WebDriver instance to navigate
-
-    Returns:
-        str: The extracted long description text, or empty string if not found
-    """
-    try:
-        # Get the parent element's HTML
-        # parent_html = figure_element.get_attribute('outerHTML')
-        parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
-        # Parse with BeautifulSoup
-        soup = BeautifulSoup(parent_html, 'html.parser')
-
-        # Find the figure element in the soup
-        figure_soup = soup.find('figure',id=figure_element.get_attribute('id'))
-        # print("----",figure_soup)
-
-        # Find the image inside the figure and get its aria-describedby attribute
-        image = figure_soup.find('img')
-        if image:
-            try:
-                # Extract aria-describedby ID value
-                desc_id = image.get("aria-describedby")
-                # print("+++",desc_id)
-                if not desc_id:
-                    return None
-                print(parent_html)
-            except AttributeError:
-                return None  # No aria-describedby found
-
-            # If aria-describedby is found, construct the base URL to fetch the description
-            if desc_id:
-                # Find the corresponding longdesc div by aria-describedby ID
-                longdesc_div = soup.find('div', id=desc_id)
-                print(longdesc_div)
-                if longdesc_div:
-                    # Find the <a> tag within the longdesc div to get the full description link
-                    link = longdesc_div.find('a')
-                    print(link)
-                    if link:
-                        full_text_url = link.get('href')  # Get the URL to the full text
-                        if full_text_url:
-                            # Dynamically construct the full base URL based on parts of the href attribute
-                            baseurl = construct_dynamic_baseurl(driver, full_text_url)
-                            driver, longdesc_text = get_paragraph_from_url(driver, baseurl)
-                            return longdesc_text
-
-        return None  # No description found
-    except Exception as e:
-        print(f"BS4 extraction error: {str(e)}")
-
-    return None
-
-def construct_dynamic_baseurl(driver, full_text_url):
-    """
-    Constructs a dynamic base URL from a relative or absolute href in the longdesc link.
-
-    Args:
-        driver: The Selenium WebDriver instance to access page properties
-        full_text_url: The relative or full URL of the long description
-
-    Returns:
-        str: The complete base URL
-    """
-    try:
-        # If the URL is relative, we need to prepend the domain or base URL
-        if full_text_url.startswith('/'):
-            # Assuming the URL is relative, get the domain or base URL from the current page URL
-            domain = driver.current_url.split("/")[2]  # Extract domain from current page URL
-            baseurl = f"https://{domain}{full_text_url}"
-        else:
-            # If the URL is absolute, return it directly
-            baseurl = full_text_url
-
-        return baseurl
-    except Exception as e:
-        print(f"Error constructing dynamic base URL from {full_text_url}: {str(e)}")
-        return full_text_url  # Fallback to the original URL
-
-def get_longdesc_ele(driver, selectors):
-    """
-    Attempts to locate a <div> element containing one of the specified class name substrings using CSS selectors.
-
-    Iterates through a list of class name fragments and tries to find a matching <div> element on the page.
-    Returns the first successfully found element.
-
-    Args:
-        driver (selenium.webdriver): The active Selenium WebDriver instance.
-        selectors (list of str): A list of class name substrings to search for in <div> elements.
-
-    Returns:
-        WebElement or None: The first matching WebElement if found, otherwise None.
-
-    """
-    longdesc_element = None
-    for class_name in selectors:
-        try:
-            longdesc_element = driver.find_element(By.CSS_SELECTOR, f"div[class='{class_name}']")
-            if longdesc_element:
-                break
-        except Exception as e:
-            # print("error ",class_name,e)
-
-            continue
-
-    if longdesc_element:
-        print("Element found!")
-        return longdesc_element
-    else:
-        print("Element not found.")
-
-def get_long_description_from_siblings(driver, figure_element):
-    """
-    Extract long description text from sibling elements of the figure
-
-    Args:
-        driver: WebDriver instance
-        figure_element: A Selenium WebElement representing a figure
-
-    Returns:
-        str: The extracted long description text, or empty string if not found
-    """
-    try:
-        img = figure_element.find_element(By.TAG_NAME, "img")
-        aria_desc = img.get_attribute("aria-describedby")
-        print("aria desc:",aria_desc)
-
-    except:
-        print("aria desc error not found in fugure")
-
-    try:
-        # Try to find the parent of the figure
-        parent = figure_element.find_element(By.XPATH, "./..")
-
-        # Look for longdesccontent as a direct child of the parent
-        # longdesc_element = parent.find_element(By.XPATH, "./div/div[@class='pearson-component longdesccontent']")
-        # longdesc_element = parent.find_element_by_css_selector("div[class*='Long-desc-content']")
-        longdesc_element = get_longdesc_ele(parent, long_desc_class)
-        longdesc_element = longdesc_element.get_attribute('outerHTML')
-        print("found_long")
-        soup = BeautifulSoup(longdesc_element, 'html.parser')
-        longdesc_element = soup.get_text(separator='\n')
-        if longdesc_element:
-            return longdesc_element
-        # Get the text content
-        # if longdesc_element:
-        #     return longdesc_element.text.strip()
-    except:
-        print("failed try 1")
-        try:
-            parent = figure_element.find_element(By.XPATH, "./../..")
-            # print(parent.get_attribute('outerHTML'))
-            
-
-            # Look for longdesccontent as a direct child of the parent
-            # longdesc_element = parent.find_element(By.XPATH, "./div/div[@class='pearson-component longdesccontent']")
-            # longdesc_element = parent.find_element_by_css_selector("div[class*='Long-desc-content']")
-            longdesc_element = get_longdesc_ele(parent, long_desc_class)
-            longdesc_element = longdesc_element.get_attribute('outerHTML')
-            print("found_long")
-            soup = BeautifulSoup(longdesc_element, 'html.parser')
-            longdesc_element = soup.get_text(separator='\n')
-            if longdesc_element:
-                return longdesc_element
-        except:
-            print("failed try 2")
-        pass
-
-    try:
-        # Alternative approach: look for any longdesccontent div that follows the figure
-        longdesc_element = figure_element.find_element(By.XPATH,
-                                                       "following::div[contains(@class, 'longdesccontent')][1]")
-        if longdesc_element:
-            return longdesc_element.text.strip()
-    except:
-        print("failed try 2")
-        pass
-
-    return None
-
-def get_long_description(figure_element):
-    """
-    Extract only the long description text from a Selenium figure element
-
-    Args:
-        figure_element: A Selenium WebElement representing a figure
-
-    Returns:
-        str: The extracted long description text, or empty string if not found
-    """
-    # Get the HTML content of the figure element
-    figure_html = figure_element.get_attribute('outerHTML')
-
-    # Parse it with BeautifulSoup
-    soup = BeautifulSoup(figure_html, 'html.parser')
-
-    # Try multiple strategies to find the long description element
-    long_desc_div = None
-
-    # Strategy 1: Look for div with Long-desc-content class
-    long_desc_div = soup.find('div', class_='Long-desc-content')
-
-    # Strategy 2: If not found, look for div with StyleLongDescription in class
-    if not long_desc_div:
-        long_desc_div = soup.find('div', class_=lambda c: c and 'StyleLongDescription' in c)
-
-    # If we found the long description element
-    if long_desc_div:
-        # Get all paragraphs
-        paragraphs = long_desc_div.find_all('p')
-        if paragraphs:
-            # Join the text of all paragraphs with newlines
-            return '\n\n'.join(p.get_text(strip=True) for p in paragraphs)
-        else:
-            # If no paragraphs, get the text directly
-            return long_desc_div.get_text(strip=True)
-
-    # Return empty string if no long description found
-    return ""
-
-def find_long_description(figure):
-    """Find the long description element using multiple strategies"""
-    # List of potential selectors to try
-    selectors = [
-        "div.Long-desc-content",  # Class name is exactly Long-desc-content
-        "div[class*='Long-desc-content']",  # Class name contains Long-desc-content
-        "div[class*='StyleLongDescription']",  # Class contains StyleLongDescription
-        "div[class*='longdesc']",  # Class contains longdesc (case insensitive)
-        "div[class*='long'][class*='desc']",  # Class contains both 'long' and 'desc'
-        # Add more selectors as you discover different patterns
-    ]
-
-    # Try each selector
-    for selector in selectors:
-        try:
-            element = figure.find_element(By.CSS_SELECTOR, selector)
-            if element:
-                return element
-        except:
-            continue
-
-    # If nothing found, look for an element that might have descriptive content
-    # based on its content and position
-    try:
-        # Look for any divs that are direct children of the figure
-        divs = figure.find_elements(By.XPATH, "./div")
-        for div in divs:
-            # Check if this div has substantial text content
-            text = div.text.strip()
-            if len(text) > 50:  # Arbitrary threshold - adjust as needed
-                return div
-    except:
-        pass
-
-    return None
-
-def image_url_to_base64(url):
-    #print(url)
-    response = requests.get(url)
-    # #print(response.close)
-    # #print(response.status_code)
-    return base64.b64encode(response.content).decode('utf-8')
-
-def detect_named_colors(text):
-    # Comprehensive list of colors (CSS colors, Crayola colors, etc.)
-    color_names = [
-        "red", "blue", "green", "yellow", "black", "white", "orange", "pink",
-        "purple", "brown", "gray", "grey", "cyan", "magenta", "gold", "silver",
-        "teal", "maroon", "violet", "indigo", "lime", "navy", "peach", "beige",
-        "ivory", "lavender", "turquoise", "coral", "emerald", "crimson",
-        "chocolate", "khaki", "plum", "salmon", "mustard", "amber", "charcoal",
-        "jade", "aquamarine", "fuchsia", "olive", "tan", "sepia", "ruby",
-        "sapphire", "amethyst", "copper", "bronze", "periwinkle", "ochre",
-        "mint", "chartreuse", "raspberry", "apricot", "scarlet", "cerulean"
-    ]
-
-    # Modifiers that can appear before color names
-    modifiers = ["light", "dark", "pale", "deep", "bright", "soft", "vivid", "dull"]
-
-    # Generate patterns for colors with modifiers (e.g., "light blue")
-    color_pattern = r"\b(?:{})?\s*({})\b".format("|".join(modifiers), "|".join(color_names))
-
-    # Find all matches (case-insensitive)
-    matches = re.findall(color_pattern, text, re.IGNORECASE)
-
-    # Return unique matches, ignoring duplicates
-    return list(set(matches))
-
-def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
-    """
-    Opens a URL in a new browser tab and extracts text, while preserving iframe context.
-    
-    Args:
-        driver: Selenium WebDriver instance
-        url: URL to fetch content from
-        iframe_context: Tuple of (iframe_index, iframe_element) to restore context
-    
-    Returns:
-        tuple: (driver, extracted_text)
-    """
-    # Store the current iframe context before switching
-    current_window = driver.current_window_handle
-    
-    # Open new tab
     driver.execute_script("window.open(arguments[0], '_blank');", url)
     driver.switch_to.window(driver.window_handles[-1])
     time.sleep(2)
@@ -364,24 +22,49 @@ def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
     try:
         p_text = driver.find_element(By.TAG_NAME, "body").text
         driver.close()
-        
-        # Switch back to original window
+        driver.switch_to.window(driver.window_handles[0])
+        return driver, p_text
+    except Exception as e:
+        driver.close()
+        driver.switch_to.window(driver.window_handles[0])
+        return driver, ""
+
+def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
+    """
+    Opens a URL in a new browser tab and extracts text, while preserving iframe context.
+    """
+    current_window = driver.current_window_handle
+    
+    # Store current iframe context info
+    current_iframe_index = None
+    current_iframe_element = None
+    if iframe_context is not None:
+        current_iframe_index, current_iframe_element = iframe_context
+    
+    driver.execute_script("window.open(arguments[0], '_blank');", url)
+    driver.switch_to.window(driver.window_handles[-1])
+    time.sleep(2)
+
+    try:
+        p_text = driver.find_element(By.TAG_NAME, "body").text
+        driver.close()
         driver.switch_to.window(current_window)
         
         # Restore iframe context if it was provided
-        if iframe_context is not None:
-            iframe_index, iframe_element = iframe_context
+        if iframe_context is not None and current_iframe_element is not None:
             try:
-                # Re-find and switch to the iframe
-                iframes = driver.find_elements(By.TAG_NAME, 'iframe')
-                if iframe_index < len(iframes):
-                    driver.switch_to.frame(iframes[iframe_index])
-                else:
-                    # Fallback: try to switch to the iframe element if still valid
-                    driver.switch_to.frame(iframe_element)
-            except:
-                # If iframe switching fails, we'll handle this in the calling function
-                pass
+                driver.switch_to.frame(current_iframe_element)
+                print(f"[DEBUG] Successfully restored iframe context for index {current_iframe_index}")
+            except Exception as e:
+                print(f"[DEBUG] Failed to restore iframe context: {e}")
+                # Try to find iframe by index as fallback
+                try:
+                    iframes = driver.find_elements(By.TAG_NAME, 'iframe')
+                    if current_iframe_index < len(iframes):
+                        driver.switch_to.frame(iframes[current_iframe_index])
+                        print(f"[DEBUG] Restored iframe context using index fallback")
+                except:
+                    print(f"[DEBUG] All iframe restoration attempts failed")
         
         return driver, p_text
 
@@ -390,53 +73,117 @@ def get_paragraph_from_url_with_context(driver, url, iframe_context=None):
         driver.switch_to.window(current_window)
         
         # Restore iframe context on error too
-        if iframe_context is not None:
-            iframe_index, iframe_element = iframe_context
+        if iframe_context is not None and current_iframe_element is not None:
             try:
-                iframes = driver.find_elements(By.TAG_NAME, 'iframe')
-                if iframe_index < len(iframes):
-                    driver.switch_to.frame(iframes[iframe_index])
+                driver.switch_to.frame(current_iframe_element)
             except:
-                pass
+                try:
+                    iframes = driver.find_elements(By.TAG_NAME, 'iframe')
+                    if current_iframe_index < len(iframes):
+                        driver.switch_to.frame(iframes[current_iframe_index])
+                except:
+                    pass
                 
         return driver, ""
 
-def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None, debug=False):
+def construct_dynamic_baseurl(driver, full_text_url):
     """
-    Extract long description text with proper iframe context management.
-    Works even if the <div class="longdesc"> is outside <figure> or in a higher-level container.
+    Constructs a dynamic base URL from a relative or absolute href in the longdesc link.
     """
     try:
-        # 1️⃣ Try closest container that might hold both figure and longdesc
+        print(f"[DEBUG] Constructing URL from: {full_text_url}")
+        
+        if full_text_url.startswith('/'):
+            domain = driver.current_url.split("/")[2]
+            baseurl = f"https://{domain}{full_text_url}"
+        else:
+            baseurl = full_text_url
+        
+        print(f"[DEBUG] Final constructed URL: {baseurl}")
+        return baseurl
+    except Exception as e:
+        print(f"Error constructing dynamic base URL from {full_text_url}: {str(e)}")
+        return full_text_url
+
+def get_long_description_from_siblings_bs4(figure_element, driver):
+    """
+    Extract long description text from sibling elements of the figure using BeautifulSoup.
+    """
+    try:
+        parent_html = figure_element.find_element(By.XPATH, '../..').get_attribute('outerHTML')
+        soup = BeautifulSoup(parent_html, 'html.parser')
+
+        figure_soup = soup.find('figure', id=figure_element.get_attribute('id'))
+
+        image = figure_soup.find('img')
+        if image:
+            try:
+                desc_id = image.get("aria-describedby")
+                if not desc_id:
+                    return None
+                print(parent_html)
+            except AttributeError:
+                return None
+
+            if desc_id:
+                longdesc_div = soup.find('div', id=desc_id)
+                print(longdesc_div)
+                if longdesc_div:
+                    link = longdesc_div.find('a')
+                    print(link)
+                    if link:
+                        full_text_url = link.get('href')
+                        if full_text_url:
+                            baseurl = construct_dynamic_baseurl(driver, full_text_url)
+                            driver, longdesc_text = get_paragraph_from_url(driver, baseurl)
+                            return longdesc_text
+
+        return None
+    except Exception as e:
+        print(f"BS4 extraction error: {str(e)}")
+
+    return None
+
+def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_context=None, debug=True):
+    """
+    Extract long description text with proper iframe context management.
+    Enhanced version with better error handling and fallbacks.
+    """
+    try:
+        print(f"[DEBUG] Starting long description extraction for figure: {figure_element.get_attribute('id')}")
+        
+        # Try to get a container that might hold both figure and longdesc
         container_elem = None
         try:
             container_elem = figure_element.find_element(By.XPATH, 'ancestor::*[contains(@class, "ls_figureset")]')
+            if debug:
+                print("[DEBUG] Found ls_figureset container")
         except:
             try:
                 container_elem = figure_element.find_element(By.XPATH, 'ancestor::section')
+                if debug:
+                    print("[DEBUG] Found section container")
             except:
-                pass
+                if debug:
+                    print("[DEBUG] No specific container found, using page source")
 
-        # Fallback: whole page
+        # Get HTML to parse
         if container_elem:
             container_html = container_elem.get_attribute('outerHTML')
         else:
             container_html = driver.page_source
-            if debug:
-                print("[DEBUG] Using full page HTML for search.")
 
         soup = BeautifulSoup(container_html, 'html.parser')
         figure_soup = None
 
-        # 2️⃣ Matching attempts
-        # ID match
+        # Try to identify the correct figure
         figure_id = figure_element.get_attribute('id')
         if figure_id:
             figure_soup = soup.find('figure', id=figure_id)
             if debug:
                 print(f"[DEBUG] ID match: {figure_id} -> {'Found' if figure_soup else 'Not found'}")
 
-        # src match
+        # Try matching by image src if ID didn't work
         if not figure_soup:
             try:
                 img_src = figure_element.find_element(By.TAG_NAME, 'img').get_attribute('src')
@@ -450,20 +197,21 @@ def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_
                 if debug:
                     print(f"[DEBUG] SRC match error: {e}")
 
-        # alt match
+        # Try matching by alt text
         if not figure_soup:
             try:
                 img_alt = figure_element.find_element(By.TAG_NAME, 'img').get_attribute('alt')
-                img_tag = soup.find('img', alt=lambda a: a and a.strip() == img_alt.strip())
-                if img_tag:
-                    figure_soup = img_tag.find_parent('figure')
-                if debug:
-                    print(f"[DEBUG] ALT match: '{img_alt}' -> {'Found' if figure_soup else 'Not found'}")
+                if img_alt:
+                    img_tag = soup.find('img', alt=lambda a: a and a.strip() == img_alt.strip())
+                    if img_tag:
+                        figure_soup = img_tag.find_parent('figure')
+                    if debug:
+                        print(f"[DEBUG] ALT match: '{img_alt}' -> {'Found' if figure_soup else 'Not found'}")
             except Exception as e:
                 if debug:
                     print(f"[DEBUG] ALT match error: {e}")
 
-        # first <img> fallback
+        # Last resort: just find first img
         if not figure_soup:
             img_tag = soup.find('img')
             if img_tag:
@@ -476,12 +224,13 @@ def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_
                 print("[DEBUG] No figure/image found. Returning None.")
             return None
 
-        # 3️⃣ Get aria-describedby
-        image = figure_soup.find('img')
+        # Get aria-describedby
+        image = figure_soup if figure_soup.name == 'img' else figure_soup.find('img')
         if not image:
             if debug:
                 print("[DEBUG] No <img> in figure.")
             return None
+            
         desc_id = image.get("aria-describedby")
         if not desc_id:
             if debug:
@@ -490,7 +239,7 @@ def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_
         if debug:
             print(f"[DEBUG] Found aria-describedby: {desc_id}")
 
-        # 4️⃣ Find the <div> with that ID (search container first, then full page)
+        # Find the <div> with that ID
         longdesc_div = soup.find('div', id=desc_id)
         if not longdesc_div:
             if debug:
@@ -499,16 +248,35 @@ def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_
             longdesc_div = page_soup.find('div', id=desc_id)
 
         if not longdesc_div:
+            # Try Pearson-specific URL pattern as fallback
             if debug:
-                print(f"[DEBUG] No <div id='{desc_id}'> found.")
+                print(f"[DEBUG] No <div id='{desc_id}'> found. Trying Pearson URL pattern.")
+            try:
+                desc_id_clean = desc_id.replace("longdesc_", "")
+                baseurl = f"https://plus.pearson.com/eps/pearson-reader/api/item/36e981a4-08d1-4866-a63b-d465277130f2/1/file/young-upwmp-15e-etext_eText_v5/OPS/longalt/{desc_id_clean}.xhtml#longdescid"
+                driver, longdesc_text = get_paragraph_from_url_with_context(driver, baseurl, iframe_context)
+                if longdesc_text and longdesc_text.strip():
+                    if debug:
+                        print("[DEBUG] Pearson URL pattern successful")
+                    return longdesc_text
+            except Exception as e:
+                if debug:
+                    print(f"[DEBUG] Pearson URL pattern failed: {e}")
             return None
 
-        # 5️⃣ Extract <a> and follow
+        # Extract <a> and follow
         link = longdesc_div.find('a')
         if not link:
+            # Maybe the description is directly in the div
+            div_text = longdesc_div.get_text(strip=True)
+            if div_text and len(div_text) > 10:
+                if debug:
+                    print("[DEBUG] Found text directly in longdesc div.")
+                return div_text
             if debug:
                 print("[DEBUG] No link in longdesc div.")
             return None
+            
         full_text_url = link.get('href')
         if not full_text_url:
             if debug:
@@ -518,18 +286,384 @@ def get_long_description_from_siblings_bs4_fixed(figure_element, driver, iframe_
         if debug:
             print(f"[DEBUG] Longdesc link: {full_text_url}")
 
-        # 6️⃣ Fetch description text
+        # Fetch description text
         baseurl = construct_dynamic_baseurl(driver, full_text_url)
         driver, longdesc_text = get_paragraph_from_url_with_context(driver, baseurl, iframe_context)
         if debug:
-            print("[DEBUG] Long description fetched." if longdesc_text else "[DEBUG] Long description empty.")
+            print("[DEBUG] Long description fetched:" if longdesc_text else "[DEBUG] Long description empty.")
+            if longdesc_text:
+                print(f"[DEBUG] First 100 chars: {longdesc_text[:100]}...")
         return longdesc_text
 
     except Exception as e:
-        print(f"BS4 extraction error: {str(e)}")
+        print(f"BS4 extraction error in fixed version: {str(e)}")
         return None
 
-# ENHANCED IFRAME PROCESSING - New Functions
+def get_longdesc_ele(driver, selectors):
+    """
+    Attempts to locate a <div> element containing one of the specified class name substrings using CSS selectors.
+    """
+    longdesc_element = None
+    for class_name in selectors:
+        try:
+            longdesc_element = driver.find_element(By.CSS_SELECTOR, f"div[class='{class_name}']")
+            if longdesc_element:
+                break
+        except Exception as e:
+            continue
+
+    if longdesc_element:
+        print("Element found!")
+        return longdesc_element
+    else:
+        print("Element not found.")
+
+def get_long_description_from_siblings(driver, figure_element):
+    """
+    Extract long description text from sibling elements of the figure
+    """
+    try:
+        img = figure_element.find_element(By.TAG_NAME, "img")
+        aria_desc = img.get_attribute("aria-describedby")
+        print("aria desc:",aria_desc)
+    except:
+        print("aria desc error not found in figure")
+
+    try:
+        parent = figure_element.find_element(By.XPATH, "./..")
+        longdesc_element = get_longdesc_ele(parent, long_desc_class)
+        longdesc_element = longdesc_element.get_attribute('outerHTML')
+        print("found_long")
+        soup = BeautifulSoup(longdesc_element, 'html.parser')
+        longdesc_element = soup.get_text(separator='\n')
+        if longdesc_element:
+            return longdesc_element
+    except:
+        print("failed try 1")
+        try:
+            parent = figure_element.find_element(By.XPATH, "./../..")
+            longdesc_element = get_longdesc_ele(parent, long_desc_class)
+            longdesc_element = longdesc_element.get_attribute('outerHTML')
+            print("found_long")
+            soup = BeautifulSoup(longdesc_element, 'html.parser')
+            longdesc_element = soup.get_text(separator='\n')
+            if longdesc_element:
+                return longdesc_element
+        except:
+            print("failed try 2")
+
+    try:
+        longdesc_element = figure_element.find_element(By.XPATH,
+                                                       "following::div[contains(@class, 'longdesccontent')][1]")
+        if longdesc_element:
+            return longdesc_element.text.strip()
+    except:
+        print("failed try 3")
+
+    return None
+
+def get_long_description(figure_element):
+    """
+    Extract only the long description text from a Selenium figure element
+    """
+    figure_html = figure_element.get_attribute('outerHTML')
+    soup = BeautifulSoup(figure_html, 'html.parser')
+
+    long_desc_div = None
+    long_desc_div = soup.find('div', class_='Long-desc-content')
+
+    if not long_desc_div:
+        long_desc_div = soup.find('div', class_=lambda c: c and 'StyleLongDescription' in c)
+
+    if long_desc_div:
+        paragraphs = long_desc_div.find_all('p')
+        if paragraphs:
+            return '\n\n'.join(p.get_text(strip=True) for p in paragraphs)
+        else:
+            return long_desc_div.get_text(strip=True)
+
+    return ""
+
+def find_long_description(figure):
+    """Find the long description element using multiple strategies"""
+    selectors = [
+        "div.Long-desc-content",
+        "div[class*='Long-desc-content']",
+        "div[class*='StyleLongDescription']",
+        "div[class*='longdesc']",
+        "div[class*='long'][class*='desc']",
+    ]
+
+    for selector in selectors:
+        try:
+            element = figure.find_element(By.CSS_SELECTOR, selector)
+            if element:
+                return element
+        except:
+            continue
+
+    try:
+        divs = figure.find_elements(By.XPATH, "./div")
+        for div in divs:
+            text = div.text.strip()
+            if len(text) > 50:
+                return div
+    except:
+        pass
+
+    return None
+
+def image_url_to_base64(url):
+    response = requests.get(url)
+    return base64.b64encode(response.content).decode('utf-8')
+
+def detect_named_colors(text):
+    """
+    Detect named colors in text for accessibility checks
+    """
+    color_names = [
+        "red", "blue", "green", "yellow", "black", "white", "orange", "pink",
+        "purple", "brown", "gray", "grey", "cyan", "magenta", "gold", "silver",
+        "teal", "maroon", "violet", "indigo", "lime", "navy", "peach", "beige",
+        "ivory", "lavender", "turquoise", "coral", "emerald", "crimson",
+        "chocolate", "khaki", "plum", "salmon", "mustard", "amber", "charcoal",
+        "jade", "aquamarine", "fuchsia", "olive", "tan", "sepia", "ruby",
+        "sapphire", "amethyst", "copper", "bronze", "periwinkle", "ochre",
+        "mint", "chartreuse", "raspberry", "apricot", "scarlet", "cerulean"
+    ]
+
+    modifiers = ["light", "dark", "pale", "deep", "bright", "soft", "vivid", "dull"]
+    color_pattern = r"\b(?:{})?\s*({})\b".format("|".join(modifiers), "|".join(color_names))
+    matches = re.findall(color_pattern, text, re.IGNORECASE)
+    return list(set(matches))
+
+def process_single_image_with_long_desc(driver, figure, img_index, iframe_idx, section_heading, 
+                                       video_urls, image_names, iframe_context=None):
+    """
+    Process a single image with comprehensive long description extraction
+    """
+    try:
+        # Check if figure has img tag
+        img_tags = figure.find_elements(By.TAG_NAME, 'img')
+        if not img_tags:
+            print(f"Skipping figure {img_index + 1} in iframe {iframe_idx + 1} - no <img> found")
+            return
+
+        # Scroll into view
+        try:
+            driver.execute_script("arguments[0].scrollIntoView();", figure)
+            time.sleep(1)
+        except Exception as e:
+            print(f"Error scrolling to image: {e}")
+            return
+
+        img = img_tags[0]
+        video_url = img.get_attribute('src')
+        
+        if not video_url:
+            return
+
+        # Check for duplicates
+        try:
+            image_name = os.path.basename(video_url)
+            if image_name in image_names:
+                return
+            image_names.append(image_name)
+        except:
+            pass
+
+        # Download image
+        try:
+            cookies = driver.get_cookies()
+            cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
+            headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+            
+            response = requests.get(video_url, headers=headers, cookies=cookies_dict, timeout=30)
+            
+            if response.status_code != 200:
+                print(f"Failed to download image: {video_url} (status: {response.status_code})")
+                return
+                
+            img_screenshot = response.content
+            
+            with open('video_image.jpg', 'wb') as file:
+                file.write(response.content)
+            
+        except Exception as e:
+            print(f"Error downloading image {video_url}: {e}")
+            return
+
+        # Extract alt text
+        video_alt = img.get_attribute('alt') or ""
+        
+        # Process long description with multiple fallback methods
+        long_desc = None
+        
+        print(f"[DEBUG] Starting long description extraction for image {img_index + 1}")
+        
+        # Method 1: Enhanced BS4 method with iframe context
+        if long_desc is None:
+            try:
+                long_desc = get_long_description_from_siblings_bs4_fixed(figure, driver, iframe_context, debug=True)
+                if long_desc:
+                    print(f"[DEBUG] Method 1 (BS4 fixed) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 1 failed: {e}")
+        
+        # Method 2: Sibling-based extraction
+        if long_desc is None:
+            try:
+                long_desc = get_long_description_from_siblings(driver, figure)
+                if long_desc:
+                    print(f"[DEBUG] Method 2 (siblings) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 2 failed: {e}")
+        
+        # Method 3: Direct figure extraction
+        if long_desc is None:
+            try:
+                long_desc = get_long_description(figure)
+                if long_desc:
+                    print(f"[DEBUG] Method 3 (direct) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 3 failed: {e}")
+        
+        # Method 4: Style-based extraction
+        if long_desc is None:
+            try:
+                long_desc_div = find_long_description(figure)
+                if long_desc_div:
+                    long_desc = long_desc_div.text
+                    if not long_desc or long_desc.strip() == "":
+                        p_elements = long_desc_div.find_elements(By.TAG_NAME, "p")
+                        long_desc = " ".join([p.text for p in p_elements if p.text.strip()])
+                    if long_desc:
+                        print(f"[DEBUG] Method 4 (style-based) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 4 failed: {e}")
+        
+        # Method 5: Sibling paragraph with longdesc link
+        if long_desc is None:
+            try:
+                sibling_p = figure.find_element(By.XPATH, 'following-sibling::p[1]')
+                a_tag = sibling_p.find_element(By.XPATH, './/a[contains(@class, "longdesc")]')
+                link = a_tag.get_attribute('href')
+                
+                response = requests.get(link, cookies=cookies_dict)
+                if response.status_code == 200:
+                    soup = BeautifulSoup(response.text, 'html.parser')
+                    long_desc = soup.body.get_text(separator='\n', strip=True)
+                    if long_desc:
+                        print(f"[DEBUG] Method 5 (sibling link) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 5 failed: {e}")
+        
+        # Method 6: Direct longdesccontent class
+        if long_desc is None:
+            try:
+                longdesc_content = figure.find_element(By.XPATH, "./../..")
+                longdesc_content = longdesc_content.find_element(By.XPATH, 
+                                                               ".//div[@class='pearson-component longdesccontent']")
+                ld = longdesc_content.get_attribute("outerHTML")
+                soup = BeautifulSoup(ld, "html.parser")
+                long_desc = soup.get_text(separator=" ")
+                if long_desc:
+                    print(f"[DEBUG] Method 6 (pearson longdesccontent) successful: {len(long_desc)} chars")
+            except Exception as e:
+                print(f"[DEBUG] Method 6 failed: {e}")
+        
+        # Final fallback
+        if long_desc is None:
+            try:
+                long_desc_elem = figure.find_element(By.CLASS_NAME, "longdesccontent")
+                long_desc = str(long_desc_elem.get_attribute('innerHTML'))
+                if long_desc:
+                    print(f"[DEBUG] Final fallback successful: {len(long_desc)} chars")
+            except:
+                long_desc = "-"
+                print("[DEBUG] All long description methods failed")
+        
+        # Ensure long_desc is properly set
+        if not long_desc or long_desc.strip() == "":
+            long_desc = "-"
+        
+        print(f"[DEBUG] Final long description result: {long_desc[:100] if long_desc != '-' else 'None'}")
+        
+        # Process the image with LLaVA API if enabled
+        score2 = "-"
+        score3 = "-"
+        irr_text_score = "-"
+        irr_text_score2 = "-"
+        irr_text_score3 = "Pass"
+        
+        try:
+            if long_desc and long_desc != "-":
+                combined_alt_text = video_alt + " " + long_desc
+            else:
+                combined_alt_text = video_alt
+
+            # Add your LLaVA processing here if needed
+            if combined_alt_text and len(combined_alt_text.strip()) > 0:
+                base64data = base64.b64encode(img_screenshot).decode('utf-8')
+                
+                # Basic accessibility check
+                prompt = f"You are an accessibility expert. Please review the following alt text for clarity, accuracy, and compliance with WCAG 2.1 guidelines. Alt Text: '{combined_alt_text}' Is the alt text appropriate? If not, suggest a better version and explain why."
+                score2 = llava_34b_API(base64data, prompt)
+
+                # Study-related check
+                prompt = "Analyze the given image and determine whether it is decorative or study-related. Respond 'No' for images such as portraits, icons, logos, and landscapes that do not convey technical or instructional content. Respond 'Yes' for images like engineering drawings, graphs, tables, shapes, and flowcharts, which contain structured or technical information relevant for learning or analysis. Provide only 'Yes' or 'No' in your response, without any additional content."
+                score3 = llava_34b_API(base64data, prompt)
+                
+                # Irrelevant text check
+                prompt = f"'{combined_alt_text}' Check if the alt text contains any extra or irrelevant descriptions that are not present in the image and evaluate its correctness based on the following: Start with 100%. For every instance of extra or irrelevant text, deduct 25% from the score. If no extra or irrelevant text is found, give a score of 100%."
+                irr_text_score = llava_34b_API(base64data, prompt)
+                
+                # Label accuracy check
+                prompt = f"'{combined_alt_text}' Compare the alt text provided with the given image to ensure it correctly matches the labels, text, and dimensions shown in the image. Follow these steps: Identify all labels, text, and dimensions present in the image. Compare each label, text, and dimension in the alt text against those identified in the image. Highlight any text or dimensions in the alt text that are not present in the image as irrelevant or extra. Highlight any text or dimensions present in the image but missing from the alt text as missing information. If the alt text contains any irrelevant or extra information that is not visible in the image, mark it explicitly as incorrect. If the alt text omits key details visible in the image, mention them as missing details."
+                irr_text_score2 = llava_34b_API(base64data, prompt)
+                
+                # Color check
+                prompt = "Does this image contain colourful content. Give answer in Yes or No Only"
+                color_check = llava_34b_API(base64data, prompt)
+                
+                try:
+                    if "yes" in color_check.lower():
+                        colors = detect_named_colors(combined_alt_text)
+                        if len(colors) > 0:
+                            irr_text_score3 = "Pass"
+                        else:
+                            irr_text_score3 = "Fail"
+                    elif "no" in color_check.lower():
+                        colors = detect_named_colors(combined_alt_text)
+                        if len(colors) > 0:
+                            irr_text_score3 = "Fail"
+                        else:
+                            irr_text_score3 = "Pass"
+                except:
+                    irr_text_score3 = "Pass"
+        
+        except Exception as llava_error:
+            print(f"Error in LLaVA processing: {llava_error}")
+
+        # Store results
+        video_urls[video_url] = (
+            section_heading,
+            video_alt,
+            "-",  # score placeholder
+            long_desc,
+            score2,
+            score3,
+            irr_text_score,
+            irr_text_score2,
+            irr_text_score3,
+        )
+        
+        print(f"[DEBUG] Successfully processed image {img_index + 1}, long_desc length: {len(long_desc) if long_desc != '-' else 0}")
+
+    except Exception as e:
+        print(f"Error in process_single_image_with_long_desc: {e}")
+
+# ENHANCED IFRAME PROCESSING - Context Managers and Session Health
 
 @contextmanager
 def iframe_context_manager(driver, iframe, timeout=15):
@@ -579,301 +713,9 @@ def is_driver_session_healthy(driver):
         ]
         return not any(indicator in error_msg for indicator in corruption_indicators)
 
-def process_iframe_with_retry(driver, iframe, iframe_idx, section_heading, 
-                            video_urls, image_names, depth=0, max_retries=0):
+def process_iframe_recursively_fixed(driver, video_urls, image_names, section_heading, depth=0, max_depth=3):
     """
-    Process a single iframe with retry logic and timeout handling
-    """
-    for attempt in range(max_retries + 1):
-        try:
-            print(f"Processing iframe {iframe_idx + 1}, attempt {attempt + 1}")
-            
-            # Use context manager for safe iframe switching
-            with iframe_context_manager(driver, iframe, timeout=20) as iframe_driver:
-                return process_single_iframe_content(
-                    iframe_driver, iframe_idx, section_heading, 
-                    video_urls, image_names, depth
-                )
-                
-        except TimeoutException as e:
-            print(f"Timeout in iframe {iframe_idx + 1}, attempt {attempt + 1}: {e}")
-            
-            # Check if driver session is still healthy
-            if not is_driver_session_healthy(driver):
-                print("Driver session corrupted - cannot retry")
-                raise Exception("Driver session corrupted")
-            
-            if attempt < max_retries:
-                print(f"Retrying iframe {iframe_idx + 1}...")
-                time.sleep(2)  # Brief pause before retry
-            else:
-                print(f"Max retries exceeded for iframe {iframe_idx + 1}, skipping")
-                return video_urls  # Return current state, skip this iframe
-                
-        except Exception as e:
-            print(f"Non-timeout error in iframe {iframe_idx + 1}: {e}")
-            # For non-timeout errors, don't retry - likely a structural issue
-            return video_urls
-    
-    return video_urls
-
-def process_single_iframe_content(driver, iframe_idx, section_heading, 
-                                video_urls, image_names, depth):
-    """
-    Process the content within a single iframe
-    """
-    # Extract heading if at top level
-    try:
-        if depth == 0:
-            heading_element = driver.find_element(By.CSS_SELECTOR, 'span.component-title')
-            current_section_heading = heading_element.text.strip() if heading_element else section_heading
-        else:
-            current_section_heading = section_heading
-    except:
-        current_section_heading = section_heading
-
-    # Process images within this iframe
-    images_divs = driver.find_elements(By.TAG_NAME, 'figure')
-    print(f"Found {len(images_divs)} images in iframe {iframe_idx + 1} at depth {depth}")
-
-    # Process each figure with individual error handling
-    for j, figure in enumerate(images_divs):
-        try:
-            # Add timeout for individual image processing
-            process_single_image_with_timeout(
-                driver, figure, j, iframe_idx, current_section_heading,
-                video_urls, image_names, timeout=30
-            )
-        except Exception as img_error:
-            print(f"Error processing image {j + 1} in iframe {iframe_idx + 1}: {img_error}")
-            continue  # Skip this image, continue with others
-
-    # Process bare img tags
-    bare_imgs = driver.find_elements(By.TAG_NAME, 'img')
-    print(f"Found {len(bare_imgs)} bare <img> tags in iframe {iframe_idx + 1}")
-    
-    for img in bare_imgs:
-        try:
-            # Skip if already processed in figure
-            parent_tag = img.find_element(By.XPATH, "./../..").tag_name.lower()
-            if parent_tag == "figure":
-                continue
-        except:
-            pass
-        
-        try:
-            process_bare_image_with_timeout(
-                driver, img, current_section_heading, 
-                video_urls, image_names, timeout=20
-            )
-        except Exception as img_error:
-            print(f"Error processing bare image in iframe {iframe_idx + 1}: {img_error}")
-            continue
-
-    return video_urls
-
-def process_single_image_with_timeout(driver, figure, img_index, iframe_idx, 
-                                    section_heading, video_urls, image_names, timeout=30):
-    """
-    Process a single image with timeout protection
-    """
-    # Check if figure has img tag
-    img_tags = figure.find_elements(By.TAG_NAME, 'img')
-    if not img_tags:
-        print(f"Skipping figure {img_index + 1} in iframe {iframe_idx + 1} - no <img> found")
-        return
-
-    # Scroll into view with timeout
-    try:
-        driver.execute_script("arguments[0].scrollIntoView();", figure)
-        time.sleep(1)
-    except Exception as e:
-        print(f"Error scrolling to image: {e}")
-        return
-
-    img = img_tags[0]
-    video_url = img.get_attribute('src')
-    
-    if not video_url:
-        return
-
-    # Check for duplicates
-    try:
-        image_name = os.path.basename(video_url)
-        if image_name in image_names:
-            return
-        image_names.append(image_name)
-    except:
-        pass
-
-    # Download image with timeout
-    try:
-        cookies = driver.get_cookies()
-        cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
-        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-        
-        response = requests.get(video_url, headers=headers, cookies=cookies_dict, timeout=timeout)
-        
-        if response.status_code != 200:
-            print(f"Failed to download image: {video_url} (status: {response.status_code})")
-            return
-            
-        img_screenshot = response.content
-        
-        # Save image temporarily
-        with open('video_image.jpg', 'wb') as file:
-            file.write(response.content)
-        
-    except requests.exceptions.Timeout:
-        print(f"Request timeout for image: {video_url}")
-        return
-    except Exception as e:
-        print(f"Error downloading image {video_url}: {e}")
-        return
-
-    # Extract alt text and process
-    video_alt = img.get_attribute('alt') or ""
-    
-    # Process long description with timeout protection
-    iframe_context = (iframe_idx, None)  # Simplified context
-    long_desc = extract_long_description_safe(driver, figure, iframe_context, timeout=20)
-    
-    # Process the image with LLaVA API if enabled
-    score2 = "-"
-    score3 = "-"
-    irr_text_score = "-"
-    irr_text_score2 = "-"
-    irr_text_score3 = "Pass"
-    
-    try:
-        if long_desc and long_desc != "-":
-            combined_alt_text = video_alt + " " + long_desc
-        else:
-            combined_alt_text = video_alt
-            long_desc = "-"
-
-        # Add your LLaVA processing here if needed
-        if combined_alt_text and len(combined_alt_text.strip()) > 0:
-            base64data = base64.b64encode(img_screenshot).decode('utf-8')
-            
-            # Basic accessibility check
-            prompt = f"You are an accessibility expert. Please review the following alt text for clarity, accuracy, and compliance with WCAG 2.1 guidelines. Alt Text: '{combined_alt_text}' Is the alt text appropriate? If not, suggest a better version and explain why."
-            score2 = llava_34b_API(base64data, prompt)
-
-            # Study-related check
-            prompt = "Analyze the given image and determine whether it is decorative or study-related. Respond 'No' for images such as portraits, icons, logos, and landscapes that do not convey technical or instructional content. Respond 'Yes' for images like engineering drawings, graphs, tables, shapes, and flowcharts, which contain structured or technical information relevant for learning or analysis. Provide only 'Yes' or 'No' in your response, without any additional content."
-            score3 = llava_34b_API(base64data, prompt)
-            
-            # Color check
-            prompt = "Does this image contain colourful content. Give answer in Yes or No Only"
-            color_check = llava_34b_API(base64data, prompt)
-            
-            try:
-                if "yes" in color_check.lower():
-                    colors = detect_named_colors(combined_alt_text)
-                    if len(colors) > 0:
-                        irr_text_score3 = "Pass"
-                    else:
-                        irr_text_score3 = "Fail"
-                elif "no" in color_check.lower():
-                    colors = detect_named_colors(combined_alt_text)
-                    if len(colors) > 0:
-                        irr_text_score3 = "Fail"
-                    else:
-                        irr_text_score3 = "Pass"
-            except:
-                irr_text_score3 = "Pass"
-    
-    except Exception as llava_error:
-        print(f"Error in LLaVA processing: {llava_error}")
-
-    # Store results
-    video_urls[video_url] = (
-        section_heading,
-        video_alt,
-        "-",  # score placeholder
-        long_desc,
-        score2,
-        score3,
-        irr_text_score,
-        irr_text_score2,
-        irr_text_score3,
-    )
-
-def process_bare_image_with_timeout(driver, img, section_heading, 
-                                  video_urls, image_names, timeout=20):
-    """
-    Process bare img tag with timeout protection
-    """
-    try:
-        driver.execute_script("arguments[0].scrollIntoView();", img)
-        time.sleep(1)
-    except:
-        return
-
-    video_url = img.get_attribute("src")
-    if not video_url:
-        return
-
-    # Prevent duplicates
-    try:
-        image_name = os.path.basename(video_url)
-        if image_name in image_names:
-            return
-        image_names.append(image_name)
-    except:
-        pass
-
-    # Download with timeout
-    try:
-        cookies = driver.get_cookies()
-        cookies_dict = {cookie['name']: cookie['value'] for cookie in cookies}
-        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
-        
-        response = requests.get(video_url, headers=headers, cookies=cookies_dict, timeout=timeout)
-        if response.status_code != 200:
-            return
-    except:
-        return
-
-    # Extract alt and basic long description
-    video_alt = img.get_attribute("alt") or ""
-    long_desc = "-"
-    
-    # Check for aria-describedby
-    aria_desc_id = img.get_attribute("aria-describedby")
-    if aria_desc_id:
-        try:
-            desc_element = driver.find_element(By.ID, aria_desc_id)
-            long_desc = desc_element.text.strip()
-        except:
-            pass
-
-    # Store results
-    video_urls[video_url] = (
-        section_heading,
-        video_alt,
-        "-",
-        long_desc,
-        "-", "-", "-", "-", "Pass"
-    )
-
-def extract_long_description_safe(driver, figure_element, iframe_context, timeout=15):
-    """
-    Safely extract long description with timeout protection
-    """
-    try:
-        return get_long_description_from_siblings_bs4_fixed(
-            figure_element, driver, iframe_context
-        )
-    except Exception as e:
-        print(f"Error extracting long description: {e}")
-        return None
-
-def process_iframe_recursively_enhanced(driver, video_urls, image_names, 
-                                      section_heading, depth=0, max_depth=3):
-    """
-    Enhanced recursive iframe processing with better error handling
+    Recursively process iframes to extract videos and images data with fixed long description extraction
     """
     if depth > max_depth:
         print(f"Maximum recursion depth {max_depth} reached")
@@ -895,33 +737,133 @@ def process_iframe_recursively_enhanced(driver, video_urls, image_names,
         except:
             print(f"Processing iframe {iframe_idx + 1}/{len(iframes)}: [src unavailable]")
 
-        # Process iframe with retry logic
         try:
-            video_urls = process_iframe_with_retry(
-                driver, iframe, iframe_idx, section_heading,
-                video_urls, image_names, depth
-            )
+            # Switch to the iframe
+            driver.switch_to.frame(iframe)
+            print(f"Successfully switched to iframe {iframe_idx + 1}")
+
+            # Extract the heading if at top level
+            try:
+                if depth == 0:
+                    heading_element = driver.find_element(By.CSS_SELECTOR, 'span.component-title')
+                    current_section_heading = heading_element.text.strip() if heading_element else section_heading
+                else:
+                    current_section_heading = section_heading
+            except:
+                current_section_heading = section_heading
+
+            # Process images within this iframe
+            images_divs = driver.find_elements(By.TAG_NAME, 'figure')
+            print(f"Found {len(images_divs)} images in iframe {iframe_idx + 1} at depth {depth}")
+
+            # Create iframe context for long description extraction
+            iframe_context = (iframe_idx, iframe)
+
+            # Process each figure
+            for j, figure in enumerate(images_divs):
+                try:
+                    process_single_image_with_long_desc(
+                        driver, figure, j, iframe_idx, current_section_heading,
+                        video_urls, image_names, iframe_context
+                    )
+                    
+                    # Re-switch to iframe after long description extraction
+                    # (in case it was lost during URL fetching)
+                    try:
+                        driver.switch_to.frame(iframe)
+                    except:
+                        print(f"Warning: Could not re-enter iframe {iframe_idx + 1} after processing image {j + 1}")
+                        
+                except Exception as img_error:
+                    print(f"Error processing image {j + 1} in iframe {iframe_idx + 1}: {img_error}")
+                    # Try to re-enter iframe if we lost context
+                    try:
+                        driver.switch_to.frame(iframe)
+                    except:
+                        pass
+                    continue
+
+            # Process bare img tags
+            bare_imgs = driver.find_elements(By.TAG_NAME, 'img')
+            print(f"Found {len(bare_imgs)} bare images in iframe {iframe_idx + 1}")
             
-            # Check session health after each iframe
-            if not is_driver_session_healthy(driver):
-                print("Driver session unhealthy after iframe processing")
-                raise Exception("Driver session corrupted")
+            for img in bare_imgs:
+                try:
+                    # Skip if already processed in figure
+                    parent_tag = img.find_element(By.XPATH, "./../..").tag_name.lower()
+                    if parent_tag == "figure":
+                        continue
+                except:
+                    pass
                 
-        except Exception as iframe_error:
-            print(f"Failed to process iframe {iframe_idx + 1}: {iframe_error}")
-            
-            # If session is corrupted, stop processing and propagate error
-            if "corrupted" in str(iframe_error).lower():
-                raise iframe_error
-            
-            # Otherwise, continue with next iframe
-            continue
+                try:
+                    # Process bare image with basic extraction
+                    driver.execute_script("arguments[0].scrollIntoView();", img)
+                    time.sleep(1)
+
+                    video_url = img.get_attribute("src")
+                    if not video_url:
+                        continue
+
+                    # Prevent duplicates
+                    image_name = os.path.basename(video_url)
+                    if image_name in image_names:
+                        continue
+                    image_names.append(image_name)
+
+                    # Extract alt and basic long description
+                    video_alt = img.get_attribute("alt") or ""
+                    long_desc = "-"
+                    
+                    # Check for aria-describedby
+                    aria_desc_id = img.get_attribute("aria-describedby")
+                    if aria_desc_id:
+                        try:
+                            desc_element = driver.find_element(By.ID, aria_desc_id)
+                            long_desc = desc_element.text.strip()
+                        except:
+                            pass
+
+                    # Store results
+                    video_urls[video_url] = (
+                        current_section_heading,
+                        video_alt,
+                        "-",
+                        long_desc,
+                        "-", "-", "-", "-", "Pass"
+                    )
+                    
+                except Exception as img_error:
+                    print(f"Error processing bare image in iframe {iframe_idx + 1}: {img_error}")
+                    continue
+
+            # Process nested iframes recursively
+            video_urls = process_iframe_recursively_fixed(
+                driver, video_urls, image_names, current_section_heading, depth + 1, max_depth
+            )
+
+            # Switch back to parent frame/context
+            if depth == 0:
+                driver.switch_to.default_content()
+            else:
+                driver.switch_to.parent_frame()
+
+        except Exception as e:
+            print(f"Error processing iframe {iframe_idx + 1} at depth {depth}: {e}")
+            # Return to default content if there's an error
+            if depth == 0:
+                driver.switch_to.default_content()
+            else:
+                try:
+                    driver.switch_to.parent_frame()
+                except:
+                    driver.switch_to.default_content()
 
     return video_urls
 
-def extract_images_from_iframes_enhanced(driver, video_urls, image_names):
+def extract_images_from_iframes_fixed(driver, video_urls, image_names):
     """
-    Enhanced entry point for extracting images from iframes
+    Fixed entry point for extracting images from iframes
     """
     try:
         # Extract section heading at top level
@@ -932,22 +874,19 @@ def extract_images_from_iframes_enhanced(driver, video_urls, image_names):
             section_heading = "-"
 
         # Start enhanced recursive processing
-        video_urls = process_iframe_recursively_enhanced(
+        video_urls = process_iframe_recursively_fixed(
             driver, video_urls, image_names, section_heading
         )
         
         return video_urls
         
     except Exception as e:
-        print(f"Error in extract_images_from_iframes_enhanced: {e}")
-        # Re-raise if it's a session corruption error
-        if "corrupted" in str(e).lower():
-            raise e
+        print(f"Error in extract_images_from_iframes_fixed: {e}")
         return video_urls
 
-def extract_images_from_page_enhanced(driver, video_urls=None, image_names=None):
+def extract_images_from_page_fixed(driver, video_urls=None, image_names=None):
     """
-    Enhanced version of extract_images_from_page with timeout handling
+    Fixed version of extract_images_from_page with proper long description handling
     """
     if video_urls is None:
         video_urls = {}
@@ -973,9 +912,9 @@ def extract_images_from_page_enhanced(driver, video_urls=None, image_names=None)
     # Process each figure with individual error handling
     for j, figure in enumerate(images_divs):
         try:
-            process_single_image_with_timeout(
+            process_single_image_with_long_desc(
                 driver, figure, j, -1,  # -1 indicates main page
-                current_section_heading, video_urls, image_names, timeout=30
+                current_section_heading, video_urls, image_names, iframe_context=None
             )
         except Exception as img_error:
             print(f"Error processing main page image {j + 1}: {img_error}")
@@ -996,10 +935,41 @@ def extract_images_from_page_enhanced(driver, video_urls=None, image_names=None)
                 pass
             
             try:
-                process_bare_image_with_timeout(
-                    driver, img, current_section_heading,
-                    video_urls, image_names, timeout=20
+                driver.execute_script("arguments[0].scrollIntoView();", img)
+                time.sleep(1)
+
+                video_url = img.get_attribute("src")
+                if not video_url:
+                    continue
+
+                # Prevent duplicates
+                image_name = os.path.basename(video_url)
+                if image_name in image_names:
+                    continue
+                image_names.append(image_name)
+
+                # Extract alt text
+                video_alt = img.get_attribute("alt") or ""
+
+                # Extract long description if aria-describedby exists
+                long_desc = "-"
+                aria_desc_id = img.get_attribute("aria-describedby")
+                if aria_desc_id:
+                    try:
+                        desc_element = driver.find_element(By.ID, aria_desc_id)
+                        long_desc = desc_element.text.strip()
+                    except:
+                        pass
+
+                # Store results
+                video_urls[video_url] = (
+                    current_section_heading,
+                    video_alt,
+                    "-",
+                    long_desc,
+                    "-", "-", "-", "-", "Pass"
                 )
+                
             except Exception as img_error:
                 print(f"Error processing bare image on main page: {img_error}")
                 continue
@@ -1009,9 +979,9 @@ def extract_images_from_page_enhanced(driver, video_urls=None, image_names=None)
 
     return video_urls
 
-def process_images_in_page_enhanced(driver, image_names=None):
+def process_images_in_page_fixed(driver, image_names=None):
     """
-    Enhanced version of process_images_in_page with better error handling
+    Fixed version of process_images_in_page with comprehensive long description extraction
     """
     if image_names is None:
         image_names = []
@@ -1023,70 +993,35 @@ def process_images_in_page_enhanced(driver, image_names=None):
         print("Processing main page images")
         
         # Process main page content first (non-iframe)
-        image_urls = extract_images_from_page_enhanced(driver, image_urls, image_names)
+        image_urls = extract_images_from_page_fixed(driver, image_urls, image_names)
         print(f"Main page processing complete: {len(image_urls)} images")
-        
-        # Check session health before iframe processing
-        if not is_driver_session_healthy(driver):
-            raise Exception("Driver session unhealthy before iframe processing")
         
         print("Starting iframe processing")
         
-        # Process iframe content with enhanced error handling
-        image_urls = extract_images_from_iframes_enhanced(driver, image_urls, image_names)
+        # Process iframe content with fixed long description extraction
+        image_urls = extract_images_from_iframes_fixed(driver, image_urls, image_names)
         print(f"Iframe processing complete: {len(image_urls)} total images")
         
         return image_urls, image_names
         
     except Exception as e:
-        print(f"Error in process_images_in_page_enhanced: {e}")
-        # Re-raise corruption errors, return partial results for others
-        if "corrupted" in str(e).lower() or not is_driver_session_healthy(driver):
-            raise e
+        print(f"Error in process_images_in_page_fixed: {e}")
         return image_urls, image_names
 
-# Keep your original functions for compatibility
-def detect_session_corruption(driver):
-    """Check if driver session is corrupted"""
-    return not is_driver_session_healthy(driver)
-
-# Keep original functions - delegating to enhanced versions
+# Keep original function names for compatibility
 def extract_images_from_iframes(driver, video_urls, image_names):
-    """
-    Original function - delegates to enhanced version
-    """
-    return extract_images_from_iframes_enhanced(driver, video_urls, image_names)
+    return extract_images_from_iframes_fixed(driver, video_urls, image_names)
 
 def extract_images_from_page(driver, video_urls=None, image_names=None):
-    """
-    Original function - delegates to enhanced version
-    """
-    return extract_images_from_page_enhanced(driver, video_urls, image_names)
+    return extract_images_from_page_fixed(driver, video_urls, image_names)
 
 def process_images_in_page(driver, image_names=[]):
-    """
-    Original function - delegates to enhanced version
-    """
-    return process_images_in_page_enhanced(driver, image_names)
+    return process_images_in_page_fixed(driver, image_names)
 
 # Keep your original video processing function unchanged
 def process_videos_in_page(driver):
     """
-        Extracts video URLs from the current page, including content inside iframes, using Selenium WebDriver.
-
-        The function performs the following steps:
-        - Waits for the page to load.
-        - Attempts to determine the current page number from a known input field or div.
-        - Tries to extract a section heading and the first heading element on the page (h1, h2, or h3).
-        - If no heading is found on the main page, it searches inside iframes for a heading element.
-        - Calls `extract_videos_from_iframes()` to gather all video URLs and their associated metadata.
-        - Handles basic exceptions and prints debug logs for progress tracking.
-
-        Args:
-            driver (selenium.webdriver): The active Selenium WebDriver instance pointing to the page to process.
-
-        Returns:
-            dict: A dictionary containing the extracted video URLs keyed by descriptive names or IDs.
+    Extracts video URLs from the current page, including content inside iframes, using Selenium WebDriver.
     """
     time.sleep(2)
     fail_count = 0
@@ -1095,7 +1030,6 @@ def process_videos_in_page(driver):
     firstHeadingInPageFlag = False
     try:
         try:
-            
             page_number = "-"
             try:
                 page_input_element = driver.find_element(By.XPATH, page_form_xpath)
@@ -1158,7 +1092,6 @@ def process_videos_in_page(driver):
         time.sleep(0.25)
 
     except Exception as e:
-        # print(f"An error occurred during scraping: {e}")
         fail_count += 1
         if fail_count == 5:
             print("Error in process_videos_in_page")
