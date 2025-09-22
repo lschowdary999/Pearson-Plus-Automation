@@ -5,7 +5,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common import TimeoutException, NoSuchElementException, ElementClickInterceptedException, WebDriverException
 from contextlib import contextmanager
-
+ 
 from bs4 import BeautifulSoup
 from llava_helper import llava_34b_API
 from config import *
