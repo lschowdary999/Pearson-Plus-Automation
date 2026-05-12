@@ -5,11 +5,12 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common import TimeoutException, NoSuchElementException, ElementClickInterceptedException, WebDriverException
 from contextlib import contextmanager
- 
+
 from bs4 import BeautifulSoup
 from llava_helper import llava_34b_API
 from config import *
 from video_helper import extract_videos_from_iframes
+from skip_logger import get_skip_logger
 
 def get_paragraph_from_url(driver, url):
     """
@@ -504,7 +505,7 @@ def process_single_image_with_long_desc(driver, figure, img_index, iframe_idx, s
         # Method 1: Enhanced BS4 method with iframe context
         if long_desc is None:
             try:
-                long_desc = get_long_description_from_siblings_bs4_fixed(figure, driver, iframe_context, debug=True)
+                long_desc = get_long_description_from_siblings_bs4_fixed(figure, driver, iframe_context, debug=False)
                 if long_desc:
                     print(f"[DEBUG] Method 1 (BS4 fixed) successful: {len(long_desc)} chars")
             except Exception as e:
@@ -850,6 +851,27 @@ def process_iframe_recursively_fixed(driver, video_urls, image_names, section_he
 
         except Exception as e:
             print(f"Error processing iframe {iframe_idx + 1} at depth {depth}: {e}")
+
+            # Log the skipped iframe
+            skip_logger = get_skip_logger()
+            if skip_logger:
+                try:
+                    # Get current page info for logging
+                    current_url = driver.current_url
+                    page_number = "-"  # We don't have page number in this context
+
+                    skip_logger.log_skipped_iframe(
+                        page_url=current_url,
+                        page_number=page_number,
+                        iframe_index=iframe_idx,
+                        iframe_src=iframe_src,
+                        error_message=str(e),
+                        processing_depth=depth,
+                        reason="processing_error"
+                    )
+                except Exception as log_error:
+                    print(f"Error logging skipped iframe: {log_error}")
+
             # Return to default content if there's an error
             if depth == 0:
                 driver.switch_to.default_content()

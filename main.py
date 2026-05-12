@@ -7,7 +7,13 @@ import base64
 import requests
 import openpyxl
 import gc
-#import psutil  # ADD THIS IMPORT
+import threading
+import pyautogui
+import random
+import ctypes
+
+pyautogui.FAILSAFE = False  # Prevent FailSafeException if cursor hits screen corner
+pyautogui.PAUSE = 1         # 1-second pause between pyautogui calls for stability
 
 from datetime import datetime
 from PIL import Image as PILImage
@@ -31,23 +37,13 @@ from image_update import add_images
 from setupDriver import setup_driver
 from nav import get_all_urls
 from process_iframes import process_images_in_page_fixed, process_videos_in_page, is_driver_session_healthy
-from gen_report import gen_image_report,gen_video_report
+from gen_report import gen_image_report, gen_video_report
 from config import *
 from workbook_helper import create_workbook, format_cells
+from skip_logger import initialize_skip_logger, get_skip_logger
 
 # UTILITY FUNCTIONS
-# def debug_log(message, level="INFO"):
-#     return  
-#     """Simple logging with timestamps"""
-#     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
-#     try:
-#         memory_mb = psutil.Process().memory_info().rss / 1024 / 1024
-#         print(f"[{timestamp}] [{level}] [MEM: {memory_mb:.1f}MB] {message}")
-#     except:
-#         print(f"[{timestamp}] [{level}] {message}")
-
 def debug_log(message, level="INFO"):
-    
     """Simple logging with timestamps"""
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
     print(f"[{timestamp}] [{level}] {message}")
@@ -55,24 +51,12 @@ def debug_log(message, level="INFO"):
 def get_process_memory():
     """Get current process memory usage in MB"""
     return 0
-    try:
-        process = psutil.Process(os.getpid())
-        return process.memory_info().rss / 1024 / 1024
-    except:
-        return 0
 
 def should_reset_session(page_count, images_processed, initial_memory):
     """Determine if session reset is needed"""
     current_memory = get_process_memory()
     memory_growth = current_memory - initial_memory
     
-    # Reset conditions - conservative for testing
-    # reset_needed = (
-    #     page_count >= 80 or  # Every 8 pages
-    #     memory_growth > 500 or  # 500MB memory growth
-    #     images_processed >= 100  # After 100 images
-    # )
-
     reset_needed = False
     
     if reset_needed:
@@ -86,13 +70,75 @@ def cleanup_resources():
     gc.collect()
     time.sleep(1)
 
-def configure_driver_timeouts(driver, page_load_timeout=25, implicit_timeout=8):
+
+# ============================================================
+# FIX 1 — ADDED ES_AWAYMODE_REQUIRED FLAG
+# ============================================================
+def prevent_windows_idle():
     """
-    Configure driver timeouts for better reliability
+    Prevent Windows/AVD from entering idle, sleep,
+    or display-off state during long-running automation.
+    Uses SetThreadExecutionState Win32 API via ctypes.
+    NOTE: This must run INSIDE the RDC session to affect the remote machine.
     """
     try:
+        ES_CONTINUOUS        = 0x80000000
+        ES_SYSTEM_REQUIRED   = 0x00000001
+        ES_DISPLAY_REQUIRED  = 0x00000002
+        ES_AWAYMODE_REQUIRED = 0x00000040  # ✅ FIX 1 — ADDED: Prevents Away Mode disconnect
+
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            ES_CONTINUOUS |
+            ES_SYSTEM_REQUIRED |
+            ES_DISPLAY_REQUIRED |
+            ES_AWAYMODE_REQUIRED  # ✅ FIX 1 — ADDED
+        )
+
+        debug_log("Windows execution-state prevention enabled", "INFO")
+
+    except Exception as e:
+        debug_log(f"Execution-state prevention error: {e}", "WARNING")
+
+
+# ============================================================
+# FIX 2 — REMOVED MOUSE MOVEMENTS, REDUCED SLEEP 240 → 60s
+# FIX 3 — ADDED SCROLLLOCK KEYBOARD BACKUP
+# ============================================================
+def avd_keepalive_worker():
+    """
+    Keeps Azure Virtual Desktop session active.
+    - Uses SetThreadExecutionState (focus-independent) ✅
+    - Uses ScrollLock keyboard toggle as backup (focus-independent) ✅
+    - Removed pyautogui mouse movements (focus-dependent, unreliable) ✅
+    - Interval reduced from 240s to 60s to prevent idle detection ✅
+    Runs as a daemon thread so it exits automatically when the main script ends.
+    """
+    debug_log("AVD keep-alive thread started", "INFO")
+
+    while True:
+        try:
+            # ✅ FIX 2 — ONLY SetThreadExecutionState, no mouse movements
+            prevent_windows_idle()
+            debug_log("AVD keep-alive refreshed", "DEBUG")
+
+            # ✅ FIX 3 — ScrollLock keyboard toggle as backup (focus-independent)
+            try:
+                pyautogui.press('scrolllock')
+                pyautogui.press('scrolllock')
+                debug_log("ScrollLock keyboard keep-alive triggered", "DEBUG")
+            except Exception as kb_error:
+                debug_log(f"Keyboard keep-alive error (non-critical): {kb_error}", "WARNING")
+
+        except Exception as e:
+            debug_log(f"AVD keep-alive error: {e}", "WARNING")
+
+        # ✅ FIX 2 — Reduced from 240s to 60s (AVD detects idle before 240s)
+        time.sleep(60)
+
+def configure_driver_timeouts(driver, page_load_timeout=25, implicit_timeout=8):
+    """Configure driver timeouts for better reliability"""
+    try:
         driver.set_page_load_timeout(page_load_timeout)
-        #driver.implicitly_wait(implicit_timeout)
         debug_log(f"Driver timeouts configured: page_load={page_load_timeout}s", "INFO")
     except Exception as e:
         debug_log(f"Error configuring driver timeouts: {e}", "WARNING")
@@ -103,6 +149,39 @@ def recreate_driver_enhanced():
     driver = setup_driver(run_url)
     configure_driver_timeouts(driver)
     return driver
+
+def save_images_immediately(wb, output_file, images_data, current_sno, url, page_number, driver):
+    """
+    NEW FUNCTION: Save images immediately after each page
+    Uses your existing gen_image_report function
+    """
+    try:
+        if not images_data:
+            debug_log("No images to save immediately", "DEBUG")
+            return current_sno
+            
+        debug_log(f"Saving {len(images_data)} images immediately", "INFO")
+        
+        # Generate report for current page using your existing function
+        sno, image_report = gen_image_report(wb, output_file, images_data, current_sno, url, page_number)
+        
+        # Save workbook with data immediately
+        wb.save(output_file)
+        debug_log("Workbook saved with image data", "INFO")
+        
+        # Add images using your existing add_images function with the current workbook
+        try:
+            # Use your original add_images function on the saved file
+            add_images(output_file, driver)
+            debug_log("Images added immediately using original function", "SUCCESS")
+        except Exception as img_error:
+            debug_log(f"Error adding images immediately: {img_error}", "ERROR")
+            
+        return sno
+        
+    except Exception as e:
+        debug_log(f"Error in immediate save: {e}", "ERROR")
+        return current_sno
 
 def get_paragraph_from_url(driver, url):
     driver.execute_script("window.open(arguments[0], '_blank');", url)
@@ -147,16 +226,32 @@ def get_page_number(driver):
         page_number = "-"
     return page_number
 
-# ENHANCED MAIN PROCESSING LOOP
-debug_log("Starting main processing with session management", "INFO")
+# ENHANCED MAIN PROCESSING LOOP WITH IMMEDIATE IMAGE SAVING
+debug_log("Starting main processing with immediate image saving", "INFO")
 
-# Setup driver for page traversal with timeout configuration
-driver = setup_driver(run_url)
+# Setup driver - use your existing setupDriver
+driver = setup_driver(run_url)  # This handles Pearson login AND navigates to ebook
 configure_driver_timeouts(driver)
-debug_log("Initial driver setup completed with timeout configuration", "INFO")
+debug_log("Initial driver setup completed", "INFO")
+
+# Start AVD keep-alive daemon thread
+keepalive_thread = threading.Thread(
+    target=avd_keepalive_worker,
+    daemon=True,
+    name="AVD-KeepAlive"
+)
+keepalive_thread.start()
+debug_log("AVD keep-alive daemon thread started", "INFO")
+
+# Prevent Windows/AVD from sleeping or turning off the display
+prevent_windows_idle()
 
 all_urls, course_name = get_all_urls(driver)
 debug_log(f"Found {len(all_urls)} URLs for course: {course_name}", "INFO")
+
+# Initialize skip logger with course name
+skip_logger = initialize_skip_logger(course_name)
+debug_log("Skip logger initialized", "INFO")
 
 # Initialize tracking variables
 initial_memory = get_process_memory()
@@ -164,6 +259,10 @@ images_data, video_data = [], []
 sno = 0
 total_images_processed = 0
 pages_since_reset = 0
+
+# Keep track of all processed reports for final formatting
+all_image_reports = []
+all_video_reports = []
 
 wb, output_file = None, None
 
@@ -177,7 +276,43 @@ if run_videos_flow:
 
 image_names = ['print_page_illustration.png']
 
+# RESUME FUNCTIONALITY
+start_index = 0
+if enable_resume:
+    if resume_from_url:
+        # Find the index of the specific URL
+        try:
+            start_index = all_urls.index(resume_from_url)
+            debug_log(f"Resume: Found URL at index {start_index}", "INFO")
+        except ValueError:
+            debug_log(f"Resume: URL not found in list: {resume_from_url}", "WARNING")
+            debug_log("Available URLs:", "INFO")
+            for idx, u in enumerate(all_urls[:10]):  # Show first 10 URLs
+                debug_log(f"  {idx}: {u}", "INFO")
+            start_index = 0
+
+    elif resume_from_page_index >= 0:
+        if resume_from_page_index < len(all_urls):
+            start_index = resume_from_page_index
+            debug_log(f"Resume: Starting from page index {start_index}", "INFO")
+        else:
+            debug_log(f"Resume: Page index {resume_from_page_index} out of range (max: {len(all_urls)-1})", "WARNING")
+            start_index = 0
+
+    elif resume_from_page_number:
+        # We'll need to check page numbers dynamically since we don't have them upfront
+        debug_log(f"Resume: Will search for page number '{resume_from_page_number}' during processing", "INFO")
+
+    if start_index > 0:
+        debug_log(f"Resume: Skipping first {start_index} pages", "INFO")
+        debug_log(f"Resume: Starting from URL: {all_urls[start_index]}", "INFO")
+
 for i, url in enumerate(all_urls):    # page iteration
+
+    # Skip pages before resume point
+    if enable_resume and skip_pages_before_resume and i < start_index:
+        debug_log(f"Skipping page {i+1}/{len(all_urls)} (before resume point)", "DEBUG")
+        continue
 
     pages_since_reset += 1
     debug_log(f"Processing page {i+1}/{len(all_urls)} (pages since reset: {pages_since_reset})", "INFO")
@@ -201,6 +336,16 @@ for i, url in enumerate(all_urls):    # page iteration
             # Create new driver
             driver = recreate_driver_enhanced()
             
+            # Log driver reset
+            skip_logger.log_driver_reset(
+                page_url=url,
+                page_number="-",  # We'll update this when we get the actual page number
+                reason="memory_threshold",
+                pages_since_reset=pages_since_reset,
+                total_images_processed=total_images_processed,
+                session_health_check="threshold_triggered"
+            )
+
             # Reset counters
             pages_since_reset = 0
             total_images_processed = 0
@@ -235,7 +380,22 @@ for i, url in enumerate(all_urls):    # page iteration
             ActionChains(driver).move_to_element(body).click().send_keys(Keys.PAGE_DOWN).perform()
             time.sleep(0.2)
 
-        # ENHANCED IMAGE PROCESSING
+        # Get page number first
+        page_number = get_page_number(driver)
+
+        # Check if we need to skip based on page number
+        if enable_resume and resume_from_page_number and skip_pages_before_resume:
+            if str(page_number) != str(resume_from_page_number):
+                if not hasattr(process_images_in_page_fixed, '_found_target_page'):
+                    debug_log(f"Skipping page {i+1} (page number: {page_number}) - searching for page {resume_from_page_number}", "DEBUG")
+                    continue
+            else:
+                # Found target page, mark it and continue processing from here
+                debug_log(f"Resume: Found target page number {resume_from_page_number} at index {i}", "INFO")
+                process_images_in_page_fixed._found_target_page = True
+
+        # ENHANCED IMAGE PROCESSING WITH IMMEDIATE ADDITION
+        current_image_report = None
         if run_images_flow:
             try:
                 debug_log("Starting image processing", "INFO")
@@ -247,6 +407,11 @@ for i, url in enumerate(all_urls):    # page iteration
                 
                 # Update image_names for next iteration
                 image_names = updated_image_names
+                
+                # IMMEDIATELY SAVE IMAGES AFTER EACH PAGE
+                if images_data:
+                    sno = save_images_immediately(wb, output_file, images_data, sno, url, page_number, driver)
+                    debug_log(f"Page {i+1} images saved immediately!", "SUCCESS")
                 
             except Exception as e:
                 error_message = str(e).lower()
@@ -261,32 +426,65 @@ for i, url in enumerate(all_urls):    # page iteration
                 
                 if any(indicator in error_message for indicator in session_corruption_indicators):
                     debug_log("Session corruption detected - forcing driver reset", "CRITICAL")
-                    
+
+                    # Log the skipped page
+                    skip_logger.log_skipped_page(
+                        page_url=url,
+                        page_number=page_number,
+                        error_message=str(e),
+                        reason="session_corruption_image_processing",
+                        total_iframes_on_page=0  # We don't have this info here
+                    )
+
+                    # Log driver reset
+                    skip_logger.log_driver_reset(
+                        page_url=url,
+                        page_number=page_number,
+                        reason="session_corruption",
+                        pages_since_reset=pages_since_reset,
+                        total_images_processed=total_images_processed,
+                        session_health_check="corruption_detected"
+                    )
+
                     # Force immediate driver reset
                     try:
                         driver.quit()
                         debug_log("Corrupted driver closed", "DEBUG")
                     except:
                         pass
-                    
+
                     driver = recreate_driver_enhanced()
                     pages_since_reset = 0
                     total_images_processed = 0
                     initial_memory = get_process_memory()
                     debug_log("Emergency driver reset completed", "INFO")
-                    
+
                     # Skip this page and continue
                     continue
                 else:
                     debug_log(f"Non-corruption error, continuing with next page: {e}", "ERROR")
                     images_data = {}
 
-        # ENHANCED VIDEO PROCESSING
+        # ENHANCED VIDEO PROCESSING WITH IMMEDIATE ADDITION
+        current_video_report = None
         if run_videos_flow:
             try:
                 debug_log("Starting video processing", "INFO")
                 video_data = process_videos_in_page(driver)
                 debug_log(f"Processed {len(video_data)} videos", "INFO")
+                
+                # Generate and save video report immediately
+                if video_data:
+                    sno, current_video_report = gen_video_report(wb, output_file, video_data, sno, url, page_number)
+                    debug_log(f"Generated video report for page {i+1}", "INFO")
+                    
+                    # Store for final formatting
+                    all_video_reports.append(current_video_report)
+                    
+                    # Save workbook immediately after video processing
+                    wb.save(output_file)
+                    debug_log(f"Video data saved immediately for page {i+1}", "SUCCESS")
+                    
             except Exception as e:
                 error_message = str(e).lower()
                 debug_log(f"Exception in video processing: {e}", "ERROR")
@@ -298,7 +496,26 @@ for i, url in enumerate(all_urls):    # page iteration
                 ]):
                     debug_log("Session corruption detected in video processing", "CRITICAL")
                     debug_log("Forcing immediate driver reset", "WARNING")
-                    
+
+                    # Log the skipped page
+                    skip_logger.log_skipped_page(
+                        page_url=url,
+                        page_number=page_number,
+                        error_message=str(e),
+                        reason="session_corruption_video_processing",
+                        total_iframes_on_page=0
+                    )
+
+                    # Log driver reset
+                    skip_logger.log_driver_reset(
+                        page_url=url,
+                        page_number=page_number,
+                        reason="session_corruption_video",
+                        pages_since_reset=pages_since_reset,
+                        total_images_processed=total_images_processed,
+                        session_health_check="corruption_detected"
+                    )
+
                     # Force driver reset
                     try:
                         driver.quit()
@@ -308,29 +525,12 @@ for i, url in enumerate(all_urls):    # page iteration
                     pages_since_reset = 0
                     initial_memory = get_process_memory()
                     debug_log("Emergency driver reset completed", "INFO")
-                    
+
                     # Skip this page and continue
                     continue
                 else:
                     debug_log(f"Non-corruption error in video processing: {e}", "ERROR")
                     video_data = {}
-
-        page_number = get_page_number(driver)
-
-        # Generate reports - YOUR EXISTING CODE
-        if run_images_flow:
-            try:
-                sno, image_report = gen_image_report(wb, output_file, images_data, sno, url, page_number)
-                debug_log(f"Generated image report for page {i+1}", "INFO")
-            except Exception as e:
-                debug_log(f"Error generating image report: {e}", "ERROR")
-
-        if run_videos_flow:
-            try:
-                sno, video_report = gen_video_report(wb, output_file, video_data, sno, url, page_number)
-                debug_log(f"Generated video report for page {i+1}", "INFO")
-            except Exception as e:
-                debug_log(f"Error generating video report: {e}", "ERROR")
 
         # Periodic cleanup
         if pages_since_reset % 3 == 0:
@@ -339,7 +539,17 @@ for i, url in enumerate(all_urls):    # page iteration
         # Check driver health after processing
         if not is_driver_session_healthy(driver):
             debug_log("Driver session unhealthy after page processing", "WARNING")
-            
+
+            # Log driver reset
+            skip_logger.log_driver_reset(
+                page_url=url,
+                page_number=page_number,
+                reason="unhealthy_session",
+                pages_since_reset=pages_since_reset,
+                total_images_processed=total_images_processed,
+                session_health_check="failed"
+            )
+
             # Force driver reset
             try:
                 driver.quit()
@@ -371,17 +581,36 @@ for i, url in enumerate(all_urls):    # page iteration
         # Continue with next page instead of crashing
         continue
 
-# Final processing - YOUR EXISTING CODE
+# Final processing - ONLY FORMATTING NOW (IMAGES ALREADY ADDED)
 try:
-    if run_images_flow:
-        format_cells(wb, image_report)
-        add_images(image_report, driver)
-        debug_log("Image processing and formatting completed", "INFO")
-
-    if run_videos_flow:
-        format_cells(wb, video_report)
-        debug_log("Video processing and formatting completed", "INFO")
+    debug_log("Starting final formatting process", "INFO")
+    
+    if run_images_flow and output_file:
+        # Final backup - run original add_images as safety net
+        debug_log("Running final backup image addition", "INFO")
+        add_images(output_file, driver)
         
+        # Final formatting
+        wb_final = load_workbook(output_file)
+        format_cells(wb_final, None)
+        wb_final.save(output_file)
+        debug_log("Image formatting completed", "INFO")
+
+    if run_videos_flow and all_video_reports:
+        # Final formatting for videos
+        for video_report in all_video_reports:
+            format_cells(wb, video_report)
+        debug_log("Video formatting completed", "INFO")
+    
+    # Final save
+    if wb and output_file:
+        wb.save(output_file)
+        debug_log("Final workbook save completed", "INFO")
+        
+    # Update total pages processed and print summary
+    skip_logger.update_pages_processed(len(all_urls))
+    skip_logger.print_summary()
+
     print("="*10,"Finished Execution","="*10)
     debug_log("Processing completed successfully", "INFO")
     
